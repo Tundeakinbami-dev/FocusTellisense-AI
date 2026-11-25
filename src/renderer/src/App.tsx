@@ -1,18 +1,228 @@
-import React, { useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import SignalMonitor from './components/SignalMonitor'
+import SessionReview from './components/SessionReview'
+import HealthAssistant from './components/HealthAssistant'
+import ReminderSettings from './components/ReminderSettings'
+import ConsentSettings from './components/ConsentSettings'
+import MeasurementHistory from './components/MeasurementHistory'
+import SafetyCentre from './components/SafetyCentre'
 import { MonitoringProvider } from './context/MonitoringContext'
 import { useMonitoring } from './context/useMonitoring'
+import {
+  ConsentPreferences,
+  DEFAULT_CONSENT_PREFERENCES,
+  PreferredLanguage,
+  ReminderStatus
+} from './types/settings'
+import { ExplainSessionResponse } from './types/health'
+import {
+  explainCompletedSession,
+  saveAuthorizedSession,
+  syncBackendSettings
+} from './services/healthApi'
 
-type Page = 'Overview' | 'FocusSense' | 'Sentinel Safety' | 'Signal Monitor' | 'Privacy Centre'
+const CONSENT_STORAGE_KEY = 'focustellisense.consent.v1'
+
+function loadConsentPreferences(): ConsentPreferences {
+  try {
+    const raw = window.localStorage.getItem(CONSENT_STORAGE_KEY)
+    if (!raw) return { ...DEFAULT_CONSENT_PREFERENCES }
+    const parsed = JSON.parse(raw) as Partial<ConsentPreferences>
+    return {
+      aiSharingConsented: Boolean(parsed.aiSharingConsented),
+      autoExplainEnabled: Boolean(parsed.autoExplainEnabled && parsed.aiSharingConsented),
+      historyEnabled: Boolean(parsed.historyEnabled),
+      preferredLanguage:
+        (parsed.preferredLanguage as PreferredLanguage | undefined) ||
+        DEFAULT_CONSENT_PREFERENCES.preferredLanguage,
+      backendUrl:
+        typeof parsed.backendUrl === 'string' && parsed.backendUrl.trim()
+          ? parsed.backendUrl
+          : DEFAULT_CONSENT_PREFERENCES.backendUrl
+    }
+  } catch {
+    return { ...DEFAULT_CONSENT_PREFERENCES }
+  }
+}
+
+type Page =
+  | 'Overview'
+  | 'FocusSense'
+  | 'Sentinel Safety'
+  | 'Signal Monitor'
+  | 'Health AI'
+  | 'Reminders'
+  | 'Privacy Centre'
 
 function AppContent(): React.JSX.Element {
   const [activePage, setActivePage] = useState<Page>('Overview')
   const [focusActive, setFocusActive] = useState(false)
   const [elapsedSeconds, setElapsedSeconds] = useState(0)
-  const [checkedIn, setCheckedIn] = useState(false)
-  const [safetyNotice, setSafetyNotice] = useState('')
+  const [reminderStatus, setReminderStatus] = useState<ReminderStatus | null>(null)
+  const [consentPreferences, setConsentPreferences] = useState<ConsentPreferences>(() =>
+    loadConsentPreferences()
+  )
+  const [sessionExplanation, setSessionExplanation] = useState<ExplainSessionResponse | null>(null)
+  const [explanationLoading, setExplanationLoading] = useState<boolean>(false)
+  const [explanationError, setExplanationError] = useState<string>('')
+  const lastExplainedSessionIdRef = useRef<string | null>(null)
+  const lastSavedSessionIdRef = useRef<string | null>(null)
 
-  const { isMonitoring, isSimulating, readings, mediaStream } = useMonitoring()
+  const { isMonitoring, isSimulating, readings, mediaStream, latestSessionSummary } =
+    useMonitoring()
+
+  const requestSessionExplanation = useCallback(async (): Promise<void> => {
+    if (!latestSessionSummary) return
+    setExplanationLoading(true)
+    setExplanationError('')
+    try {
+      const result = await explainCompletedSession({
+        baseUrl: consentPreferences.backendUrl,
+        aiSharingConsented: consentPreferences.aiSharingConsented,
+        preferredLanguage: consentPreferences.preferredLanguage,
+        sessionSummary: latestSessionSummary
+      })
+      setSessionExplanation(result)
+    } catch (caughtError) {
+      setExplanationError(
+        caughtError instanceof Error ? caughtError.message : 'Unable to reach Health AI backend.'
+      )
+    } finally {
+      setExplanationLoading(false)
+    }
+  }, [
+    consentPreferences.aiSharingConsented,
+    consentPreferences.backendUrl,
+    consentPreferences.preferredLanguage,
+    latestSessionSummary
+  ])
+
+  // Auto-save valid live session ONLY when measurement history consent is enabled
+  useEffect(() => {
+    if (
+      !latestSessionSummary ||
+      !consentPreferences.historyEnabled ||
+      !latestSessionSummary.has_valid_measurements ||
+      lastSavedSessionIdRef.current === latestSessionSummary.session_id
+    ) {
+      return
+    }
+    lastSavedSessionIdRef.current = latestSessionSummary.session_id
+    void saveAuthorizedSession({
+      baseUrl: consentPreferences.backendUrl,
+      historyEnabled: consentPreferences.historyEnabled,
+      sessionSummary: latestSessionSummary
+    }).catch(() => {
+      // Backend may be offline; monitoring stays uninterrupted
+    })
+  }, [consentPreferences.backendUrl, consentPreferences.historyEnabled, latestSessionSummary])
+
+  // Trigger automatic post-session explanation only when explicitly consented and live measurements are valid
+  useEffect(() => {
+    if (!latestSessionSummary) {
+      lastExplainedSessionIdRef.current = null
+      return
+    }
+    if (
+      !consentPreferences.autoExplainEnabled ||
+      !consentPreferences.aiSharingConsented ||
+      !latestSessionSummary.has_valid_measurements ||
+      lastExplainedSessionIdRef.current === latestSessionSummary.session_id
+    ) {
+      return
+    }
+
+    lastExplainedSessionIdRef.current = latestSessionSummary.session_id
+    let active = true
+    void Promise.resolve().then(async () => {
+      if (!active) return
+      setExplanationLoading(true)
+      setExplanationError('')
+      try {
+        const result = await explainCompletedSession({
+          baseUrl: consentPreferences.backendUrl,
+          aiSharingConsented: consentPreferences.aiSharingConsented,
+          preferredLanguage: consentPreferences.preferredLanguage,
+          sessionSummary: latestSessionSummary
+        })
+        if (active) {
+          setSessionExplanation(result)
+        }
+      } catch (caughtError) {
+        if (active) {
+          setExplanationError(
+            caughtError instanceof Error ? caughtError.message : 'Health AI backend unavailable.'
+          )
+        }
+      } finally {
+        if (active) {
+          setExplanationLoading(false)
+        }
+      }
+    })
+
+    return () => {
+      active = false
+    }
+  }, [
+    consentPreferences.aiSharingConsented,
+    consentPreferences.autoExplainEnabled,
+    consentPreferences.backendUrl,
+    consentPreferences.preferredLanguage,
+    latestSessionSummary
+  ])
+
+  const handleUpdateConsentPreferences = (next: ConsentPreferences): void => {
+    setConsentPreferences(next)
+    try {
+      window.localStorage.setItem(CONSENT_STORAGE_KEY, JSON.stringify(next))
+    } catch {
+      // Ignore storage failure
+    }
+    void syncBackendSettings({
+      baseUrl: next.backendUrl,
+      historyEnabled: next.historyEnabled,
+      aiSharingConsented: next.aiSharingConsented,
+      autoExplainEnabled: next.autoExplainEnabled,
+      preferredLanguage: next.preferredLanguage,
+      reminderEnabled: reminderStatus?.settings.enabled ?? true,
+      reminderTime: reminderStatus?.settings.time ?? '13:00'
+    }).catch(() => {
+      // Backend may be offline; desktop preferences stay intact locally
+    })
+  }
+
+  const remindersBridge =
+    typeof window !== 'undefined' && window.api?.reminders ? window.api.reminders : null
+
+  useEffect(() => {
+    if (!remindersBridge) return
+
+    let active = true
+    void remindersBridge
+      .getStatus()
+      .then((initialStatus) => {
+        if (active) {
+          setReminderStatus(initialStatus)
+        }
+      })
+      .catch(() => {})
+
+    const unsubscribeStatus = remindersBridge.onStatusChanged((nextStatus) => {
+      setReminderStatus(nextStatus)
+    })
+
+    const unsubscribeOpen = remindersBridge.onOpenCheckIn(() => {
+      // Navigate to safety check-in without starting the camera automatically
+      setActivePage('Sentinel Safety')
+    })
+
+    return () => {
+      active = false
+      unsubscribeStatus()
+      unsubscribeOpen()
+    }
+  }, [remindersBridge])
 
   useEffect(() => {
     if (!focusActive) return
@@ -36,6 +246,8 @@ function AppContent(): React.JSX.Element {
     { name: 'FocusSense', icon: '◎' },
     { name: 'Sentinel Safety', icon: '⬡' },
     { name: 'Signal Monitor', icon: '⌁' },
+    { name: 'Health AI', icon: '✦' },
+    { name: 'Reminders', icon: '◷' },
     { name: 'Privacy Centre', icon: '◇' }
   ]
 
@@ -109,6 +321,54 @@ function AppContent(): React.JSX.Element {
             </div>
             <div className="date-chip">● YOUR PRIVATE WORKSPACE</div>
           </section>
+
+          {reminderStatus?.activePrompt && (
+            <div className="reminder-active-banner" role="status">
+              <div>
+                <strong>Daily Wellbeing Check-in</strong>
+                <span>
+                  It&apos;s time for your scheduled {reminderStatus.settings.time} check-in. Camera
+                  monitoring stays off unless you start it.
+                </span>
+              </div>
+              <div className="reminder-banner-actions">
+                <button
+                  type="button"
+                  className="primary-button"
+                  onClick={() => {
+                    setActivePage('Sentinel Safety')
+                    if (remindersBridge) {
+                      void remindersBridge.dismiss().then(setReminderStatus)
+                    }
+                  }}
+                >
+                  Open check-in
+                </button>
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() => {
+                    if (remindersBridge) {
+                      void remindersBridge.snooze().then(setReminderStatus)
+                    }
+                  }}
+                >
+                  Snooze 15 min
+                </button>
+                <button
+                  type="button"
+                  className="secondary-button"
+                  onClick={() => {
+                    if (remindersBridge) {
+                      void remindersBridge.dismiss().then(setReminderStatus)
+                    }
+                  }}
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          )}
 
           {activePage === 'Overview' && (
             <>
@@ -257,103 +517,134 @@ function AppContent(): React.JSX.Element {
             </section>
           )}
 
-          {activePage === 'Sentinel Safety' && (
-            <section className="module-layout">
-              <article className="focus-card safety-card">
-                <span className="eyebrow">PERSONAL SAFETY</span>
-                <h3>Your safety, your decisions.</h3>
-                <p>
-                  Use check-ins to confirm that you&apos;re okay. You remain in control of every
-                  emergency action.
-                </p>
-                <div className="checkin-status">
-                  <span className={`status-dot ${checkedIn ? 'online' : 'offline'}`} />
-                  {checkedIn ? 'You checked in successfully.' : 'No check-in recorded yet.'}
-                </div>
-                <button
-                  className="primary-button"
-                  onClick={() => {
-                    setCheckedIn(true)
-                    setSafetyNotice('Your check-in has been recorded locally.')
-                  }}
-                >
-                  I&apos;m okay
-                </button>
-                <button
-                  className="sos-button"
-                  onClick={() =>
-                    setSafetyNotice(
-                      'SOS prototype only. No emergency services or trusted contacts have been contacted.'
-                    )
+          {activePage === 'Sentinel Safety' && <SafetyCentre />}
+
+          {activePage === 'Signal Monitor' && (
+            <>
+              <SignalMonitor />
+              <div style={{ marginTop: '18px' }}>
+                <SessionReview
+                  sessionSummary={latestSessionSummary}
+                  explanation={
+                    latestSessionSummary &&
+                    sessionExplanation?.session_id === latestSessionSummary.session_id
+                      ? sessionExplanation
+                      : null
                   }
-                >
-                  SOS · Emergency assistance
-                </button>
-                {safetyNotice && <p className="notice">{safetyNotice}</p>}
-              </article>
-              <article className="info-card">
-                <span className="card-label">IMPORTANT</span>
-                <h3>You remain in control.</h3>
-                <p>
-                  This prototype does not detect medical emergencies or automatically contact
-                  anyone. Trusted contacts must be configured before real assistance workflows are
-                  enabled.
-                </p>
-              </article>
-            </section>
+                  isLoading={explanationLoading}
+                  error={explanationError}
+                  aiSharingConsented={consentPreferences.aiSharingConsented}
+                  onRequestExplanation={() => void requestSessionExplanation()}
+                  onOpenPrivacy={() => setActivePage('Privacy Centre')}
+                  onOpenHealthAssistant={() => setActivePage('Health AI')}
+                />
+              </div>
+            </>
           )}
 
-          {activePage === 'Signal Monitor' && <SignalMonitor />}
+          {activePage === 'Health AI' && (
+            <HealthAssistant
+              backendUrl={consentPreferences.backendUrl}
+              aiSharingConsented={consentPreferences.aiSharingConsented}
+              preferredLanguage={consentPreferences.preferredLanguage}
+              latestSessionSummary={latestSessionSummary}
+              onChangeLanguage={(lang) =>
+                handleUpdateConsentPreferences({ ...consentPreferences, preferredLanguage: lang })
+              }
+              onOpenPrivacy={() => setActivePage('Privacy Centre')}
+            />
+          )}
+
+          {activePage === 'Reminders' && (
+            <ReminderSettings
+              reminderStatus={reminderStatus}
+              bridgeAvailable={Boolean(remindersBridge)}
+              onUpdateSettings={async (payload) => {
+                if (!remindersBridge) return
+                const updated = await remindersBridge.updateSettings(payload)
+                setReminderStatus(updated)
+              }}
+              onSnooze={async () => {
+                if (!remindersBridge) return
+                const updated = await remindersBridge.snooze()
+                setReminderStatus(updated)
+              }}
+              onDismiss={async () => {
+                if (!remindersBridge) return
+                const updated = await remindersBridge.dismiss()
+                setReminderStatus(updated)
+              }}
+              onSendTest={async () => {
+                if (!remindersBridge) return false
+                return remindersBridge.sendTestNotification()
+              }}
+            />
+          )}
 
           {activePage === 'Privacy Centre' && (
-            <section className="privacy-grid">
-              <article className="info-card">
-                <span className="feature-icon green">◇</span>
-                <h3>Camera permission</h3>
-                <p>
-                  Camera access will only be requested when a feature requires it and after the user
-                  gives consent.
-                </p>
-                <span
-                  className="status-pill"
-                  style={
-                    mediaStream
-                      ? { backgroundColor: 'rgba(34, 197, 94, 0.15)', color: '#15803d' }
-                      : undefined
-                  }
-                >
-                  {mediaStream ? '● Camera Active' : 'Not active'}
-                </span>
-              </article>
-              <article className="info-card">
-                <span className="feature-icon blue">⌁</span>
-                <h3>Signal processing</h3>
-                <p>
-                  The SDK integration processes facial micro-movements locally. Vitals are held in
-                  temporary memory only.
-                </p>
-                <span
-                  className="status-pill"
-                  style={
-                    isMonitoring || isSimulating
-                      ? { backgroundColor: 'rgba(34, 197, 94, 0.15)', color: '#15803d' }
-                      : undefined
-                  }
-                >
-                  {isMonitoring
-                    ? '● Live Processing Active'
-                    : isSimulating
-                      ? '● Simulation Active'
-                      : 'Not active'}
-                </span>
-              </article>
-              <article className="info-card">
-                <span className="feature-icon purple">◇</span>
-                <h3>Your control</h3>
-                <p>You decide when to enable sensing features and when to stop a session.</p>
-                <span className="status-pill">Full user control</span>
-              </article>
-            </section>
+            <>
+              <section className="privacy-grid">
+                <article className="info-card">
+                  <span className="feature-icon green">◇</span>
+                  <h3>Camera permission</h3>
+                  <p>
+                    Camera access will only be requested when a feature requires it and after the
+                    user gives consent.
+                  </p>
+                  <span
+                    className="status-pill"
+                    style={
+                      mediaStream
+                        ? { backgroundColor: 'rgba(34, 197, 94, 0.15)', color: '#15803d' }
+                        : undefined
+                    }
+                  >
+                    {mediaStream ? '● Camera Active' : 'Not active'}
+                  </span>
+                </article>
+                <article className="info-card">
+                  <span className="feature-icon blue">⌁</span>
+                  <h3>Signal processing</h3>
+                  <p>
+                    The SDK integration processes facial micro-movements locally. Vitals are held in
+                    temporary memory only.
+                  </p>
+                  <span
+                    className="status-pill"
+                    style={
+                      isMonitoring || isSimulating
+                        ? { backgroundColor: 'rgba(34, 197, 94, 0.15)', color: '#15803d' }
+                        : undefined
+                    }
+                  >
+                    {isMonitoring
+                      ? '● Live Processing Active'
+                      : isSimulating
+                        ? '● Simulation Active'
+                        : 'Not active'}
+                  </span>
+                </article>
+                <article className="info-card">
+                  <span className="feature-icon purple">◇</span>
+                  <h3>Your control</h3>
+                  <p>You decide when to enable sensing features and when to stop a session.</p>
+                  <span className="status-pill">Full user control</span>
+                </article>
+              </section>
+              <div style={{ marginTop: '18px' }}>
+                <ConsentSettings
+                  preferences={consentPreferences}
+                  onChangePreferences={handleUpdateConsentPreferences}
+                />
+              </div>
+              <div style={{ marginTop: '18px' }}>
+                <MeasurementHistory
+                  backendUrl={consentPreferences.backendUrl}
+                  historyEnabled={consentPreferences.historyEnabled}
+                  onOpenPrivacy={() => setActivePage('Privacy Centre')}
+                />
+              </div>
+            </>
           )}
 
           <footer className="footer">

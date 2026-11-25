@@ -1,7 +1,12 @@
+import { MeasurementSource, MeasurementValidity, SessionSummary } from '../types/session'
+
 export interface Reading {
   value: number | null
   confidence: number | null
   stable: boolean | null
+  timestamp?: number | null
+  validity?: MeasurementValidity
+  source?: MeasurementSource
 }
 
 export interface SignalReadings {
@@ -35,5 +40,6 @@ export interface MonitoringContextType {
   sessionElapsed: number
   sessionDuration: number
   isSessionComplete: boolean
+  latestSessionSummary: SessionSummary | null
   resetSession: () => void
 }

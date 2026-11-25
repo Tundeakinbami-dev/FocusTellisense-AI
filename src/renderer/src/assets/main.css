@@ -1837,3 +1837,437 @@ button:disabled {
     grid-template-columns: 1fr;
   }
 }
+
+/* =========================================
+   Daily Reminders Banner & Settings
+========================================= */
+
+.reminder-active-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 22px;
+  padding: 16px 20px;
+  border-radius: var(--radius-card);
+  border: 1px solid rgba(30, 116, 179, 0.25);
+  background: linear-gradient(135deg, rgba(235, 246, 255, 0.95), rgba(240, 253, 250, 0.95));
+  box-shadow: var(--shadow-card);
+}
+
+.reminder-active-banner strong {
+  display: block;
+  font-size: 14px;
+  color: var(--ink);
+  margin-bottom: 2px;
+}
+
+.reminder-active-banner span {
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+
+.reminder-banner-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.reminder-form-row {
+  display: flex;
+  gap: 20px;
+  flex-wrap: wrap;
+  margin-top: 18px;
+  margin-bottom: 18px;
+}
+
+.reminder-control-group {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.reminder-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-soft);
+}
+
+.reminder-time-input {
+  padding: 9px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.reminder-schedule-summary {
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: rgba(30, 116, 179, 0.05);
+  border: 1px solid rgba(30, 116, 179, 0.14);
+  margin-bottom: 18px;
+}
+
+.reminder-summary-item strong {
+  display: block;
+  margin-top: 4px;
+  font-size: 15px;
+  color: var(--ink);
+}
+
+/* =========================================
+   Health AI Assistant, Session Review & Consents
+========================================= */
+
+.session-review-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.session-review-actions {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.session-metrics-chips {
+  display: flex;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 14px 0;
+}
+
+.metric-summary-chip {
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  min-width: 145px;
+}
+
+.metric-summary-chip .chip-type {
+  display: block;
+  font-size: 11px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--ink-soft);
+}
+
+.metric-summary-chip strong {
+  display: block;
+  margin-top: 2px;
+  font-size: 16px;
+  color: var(--ink);
+}
+
+.metric-summary-chip small {
+  font-size: 11px;
+  color: var(--ink-muted);
+}
+
+.metric-summary-chip.validity-valid {
+  border-color: rgba(34, 197, 94, 0.35);
+  background: rgba(240, 253, 244, 0.7);
+}
+
+.consent-inline-notice {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-top: 10px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  background: rgba(30, 116, 179, 0.06);
+  border: 1px solid rgba(30, 116, 179, 0.16);
+  font-size: 13px;
+  color: var(--ink-soft);
+}
+
+.explanation-body {
+  margin-top: 16px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.explanation-block p {
+  margin-top: 4px;
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--ink);
+}
+
+.doctor-questions-list {
+  margin: 6px 0 0 18px;
+  padding: 0;
+  font-size: 13.5px;
+  line-height: 1.55;
+  color: var(--ink);
+}
+
+.health-disclaimer-note {
+  margin-top: 4px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: rgba(15, 37, 55, 0.04);
+  font-size: 12px;
+  color: var(--ink-soft);
+  line-height: 1.45;
+}
+
+.health-assistant-layout {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.health-context-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin: 14px 0;
+}
+
+.preset-questions-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 16px;
+}
+
+.preset-question-chip {
+  padding: 7px 12px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
+  font-size: 12.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: all 150ms ease;
+}
+
+.preset-question-chip:hover:not(:disabled) {
+  border-color: var(--primary);
+  background: rgba(30, 116, 179, 0.06);
+}
+
+.health-ask-form {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.health-question-input {
+  flex: 1;
+  min-width: 240px;
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 14px;
+}
+
+.health-answers-feed {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.answer-question-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 10px;
+}
+
+.health-answer-card h4 {
+  margin: 6px 0 10px;
+  font-size: 16px;
+  color: var(--ink);
+}
+
+.answer-main-text {
+  font-size: 14px;
+  line-height: 1.6;
+  color: var(--ink);
+  margin-bottom: 12px;
+}
+
+.references-row {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+}
+
+.reference-tag {
+  padding: 8px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  max-width: 280px;
+}
+
+.reference-tag strong {
+  display: block;
+  font-size: 12.5px;
+  color: var(--ink);
+}
+
+.reference-tag small {
+  font-size: 11px;
+  color: var(--ink-soft);
+}
+
+.consent-toggle-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.consent-toggle-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  cursor: pointer;
+}
+
+.consent-toggle-row strong {
+  display: block;
+  font-size: 14px;
+  color: var(--ink);
+}
+
+.consent-toggle-row small {
+  display: block;
+  font-size: 12.5px;
+  color: var(--ink-soft);
+  margin-top: 2px;
+}
+
+.consent-toggle-row input[type='checkbox'] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--primary);
+  cursor: pointer;
+}
+
+.conversation-switcher-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.preset-question-chip.is-selected-chip {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #ffffff;
+}
+
+.urgent-triage-banner {
+  padding: 14px 16px;
+  border-radius: 10px;
+  border: 1px solid #fca5a5;
+  background: #fef2f2;
+  color: #991b1b;
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+
+.urgent-triage-banner strong {
+  display: block;
+  margin-bottom: 4px;
+}
+
+.chat-thread-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.chat-bubble {
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+}
+
+.chat-role-user {
+  background: rgba(30, 116, 179, 0.06);
+  border-color: rgba(30, 116, 179, 0.2);
+}
+
+.chat-role-assistant {
+  background: var(--surface-subtle);
+}
+
+.chat-role-tag {
+  display: block;
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--ink-soft);
+  margin-bottom: 6px;
+}
+
+.history-sessions-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 14px;
+}
+
+.history-session-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+}
+
+.history-session-row strong {
+  display: block;
+  font-size: 13.5px;
+  color: var(--ink);
+}
+
+.history-session-row small {
+  display: block;
+  font-size: 12px;
+  color: var(--ink-soft);
+  margin-top: 2px;
+}
+
+.trusted-contact-form {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}

@@ -22,11 +22,15 @@ function SignalMonitor(): React.JSX.Element {
     sessionElapsed,
     sessionDuration,
     isSessionComplete,
+    latestSessionSummary,
     resetSession
   } = useMonitoring()
 
   const [brightness, setBrightness] = useState<number>(135)
   const videoRef = useRef<HTMLVideoElement | null>(null)
+  const validLiveCount = [readings.breathingRate, readings.pulseRate, readings.hrv].filter(
+    (item) => item?.source === 'smartspectra_live' && item?.validity === 'valid'
+  ).length
 
   // Attach active media stream to local preview video element
   useEffect(() => {
@@ -121,18 +125,25 @@ function SignalMonitor(): React.JSX.Element {
           <span className="card-label">{label}</span>
           {isActive && (
             <span
-              className={`status-pill ${reading?.stable ? 'pill-stable' : 'pill-calibrating'}`}
+              className={`status-pill ${reading?.validity === 'valid' || reading?.stable ? 'pill-stable' : 'pill-calibrating'}`}
               style={{
                 fontSize: '11px',
                 padding: '2px 8px',
-                backgroundColor: reading?.stable
-                  ? 'rgba(34, 197, 94, 0.15)'
-                  : 'rgba(234, 179, 8, 0.15)',
-                color: reading?.stable ? '#15803d' : '#a16207',
+                backgroundColor:
+                  reading?.validity === 'valid' || reading?.stable
+                    ? 'rgba(34, 197, 94, 0.15)'
+                    : 'rgba(234, 179, 8, 0.15)',
+                color: reading?.validity === 'valid' || reading?.stable ? '#15803d' : '#a16207',
                 borderRadius: '12px'
               }}
             >
-              {isSessionComplete ? '● Captured' : reading?.stable ? '● Stable' : '○ Calibrating'}
+              {isSessionComplete
+                ? reading?.validity === 'valid' || reading?.stable
+                  ? '● Captured'
+                  : '○ Unverified'
+                : reading?.validity === 'valid' || reading?.stable
+                  ? '● Stable'
+                  : '○ Calibrating'}
             </span>
           )}
         </div>
@@ -223,7 +234,12 @@ function SignalMonitor(): React.JSX.Element {
                   {sessionElapsed}s / {sessionDuration}s
                 </strong>
               </span>
-              <span>{Math.round((sessionElapsed / sessionDuration) * 100)}%</span>
+              <span>
+                {validLiveCount > 0
+                  ? `${validLiveCount}/3 valid signals ready`
+                  : 'Calibrating (0/3 ready)'}{' '}
+                · {Math.round((sessionElapsed / sessionDuration) * 100)}%
+              </span>
             </div>
             <div className="session-progress-track">
               <div
@@ -234,12 +250,32 @@ function SignalMonitor(): React.JSX.Element {
           </div>
         )}
 
-        {isSessionComplete && (
-          <div className="signal-session-complete-banner">
-            <span className="complete-badge">✓ Captured</span>
-            <span>
-              Static physiological readings finalized after {sessionDuration}s. Camera stopped.
-            </span>
+        {isSessionComplete && latestSessionSummary && (
+          <div
+            className={
+              latestSessionSummary.has_valid_measurements
+                ? 'signal-session-complete-banner'
+                : 'signal-validation-alert'
+            }
+            role="status"
+          >
+            {latestSessionSummary.has_valid_measurements ? (
+              <>
+                <span className="complete-badge">✓ Captured</span>
+                <span>
+                  Static physiological readings finalized ({latestSessionSummary.duration_seconds}
+                  s). Camera stopped.
+                </span>
+              </>
+            ) : (
+              <>
+                <span className="validation-alert-dot">●</span>
+                <span>
+                  Session ended after {latestSessionSummary.duration_seconds}s without valid live
+                  SDK measurements. Missing readings are not invented.
+                </span>
+              </>
+            )}
           </div>
         )}
 

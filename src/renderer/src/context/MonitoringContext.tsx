@@ -1,8 +1,10 @@
-import React, { useEffect, useRef, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { SmartSpectraSDK, breathingMetrics, cardioMetrics } from '@smartspectra/node-sdk/renderer'
 import { decodeMetrics } from '@smartspectra/node-sdk/messages'
 import { MonitoringContext } from './context'
 import { Reading, SignalReadings, SignalHistory, MonitoringContextType } from './types'
+import { SessionSummary } from '../types/session'
+import { buildSessionSummary, classifyMeasurementValidity } from '../services/sessionManager'
 
 const emptyReadings: SignalReadings = {
   breathingRate: null,
@@ -16,30 +18,46 @@ const initialHistory: SignalHistory = {
   hrv: []
 }
 
+const FATAL_SDK_ERROR_CODES = new Set([2, 3, 4, 8, 13, 14])
+
+function parseSdkTimestamp(rawTimestamp: unknown): number | null {
+  if (rawTimestamp == null) return null
+  const num = Number(rawTimestamp)
+  return Number.isFinite(num) && num > 0 ? num : null
+}
+
 function getLatestReading(
   values:
     | {
         value?: number | null
         confidence?: number | null
         stable?: boolean | null
+        timestamp?: unknown
       }[]
     | null
-    | undefined
+    | undefined,
+  measurementType: 'breathing_rate' | 'heart_rate'
 ): Reading | null {
   if (!values || values.length === 0) return null
 
   const latest = values[values.length - 1]
-
-  return {
+  const candidate: Reading = {
     value: latest.value ?? null,
     confidence: latest.confidence ?? null,
-    stable: latest.stable ?? null
+    stable: latest.stable ?? null,
+    timestamp: parseSdkTimestamp(latest.timestamp),
+    source: 'smartspectra_live'
   }
+  candidate.validity = classifyMeasurementValidity(candidate, measurementType)
+  return candidate
 }
 
 export function MonitoringProvider({ children }: { children: React.ReactNode }): React.JSX.Element {
   const sdkRef = useRef<SmartSpectraSDK | null>(null)
   const mediaStreamRef = useRef<MediaStream | null>(null)
+  const readingsRef = useRef<SignalReadings>(emptyReadings)
+  const sessionIdRef = useRef<string>('')
+  const sessionStartMsRef = useRef<number>(0)
 
   const [status, setStatus] = useState<string>('Not connected')
   const [isStarting, setIsStarting] = useState<boolean>(false)
@@ -54,7 +72,12 @@ export function MonitoringProvider({ children }: { children: React.ReactNode }):
   const [validationHint, setValidationHint] = useState<string | null>(null)
   const [sessionElapsed, setSessionElapsed] = useState<number>(0)
   const [isSessionComplete, setIsSessionComplete] = useState<boolean>(false)
+  const [latestSessionSummary, setLatestSessionSummary] = useState<SessionSummary | null>(null)
   const SESSION_DURATION = 45 // 45 seconds measurement epoch (between 30 - 60s)
+
+  useEffect(() => {
+    readingsRef.current = readings
+  }, [readings])
 
   // Enumerate available cameras
   useEffect(() => {
@@ -91,19 +114,41 @@ export function MonitoringProvider({ children }: { children: React.ReactNode }):
     }
   }, [])
 
-  // Development simulation generator
+  // Development simulation generator (strictly isolated from live SDK metrics)
   useEffect(() => {
     if (!isSimulating) return
 
     const generateReadings = (): void => {
+      const now = Date.now()
       const breathingRate = Number((12 + Math.random() * 6).toFixed(1))
       const pulseRate = Number((65 + Math.random() * 20).toFixed(1))
       const hrv = Number((25 + Math.random() * 35).toFixed(1))
 
       setReadings({
-        breathingRate: { value: breathingRate, confidence: 96, stable: true },
-        pulseRate: { value: pulseRate, confidence: 95, stable: true },
-        hrv: { value: hrv, confidence: 92, stable: true }
+        breathingRate: {
+          value: breathingRate,
+          confidence: 96,
+          stable: true,
+          timestamp: now,
+          validity: 'valid',
+          source: 'development_simulation'
+        },
+        pulseRate: {
+          value: pulseRate,
+          confidence: 95,
+          stable: true,
+          timestamp: now,
+          validity: 'valid',
+          source: 'development_simulation'
+        },
+        hrv: {
+          value: hrv,
+          confidence: 92,
+          stable: true,
+          timestamp: now,
+          validity: 'valid',
+          source: 'development_simulation'
+        }
       })
 
       setSignalHistory((previous) => ({
@@ -119,53 +164,84 @@ export function MonitoringProvider({ children }: { children: React.ReactNode }):
     return () => window.clearInterval(intervalId)
   }, [isSimulating])
 
-  // Automated 30-60 second measurement session epoch timer
+  const stopMonitoring = useCallback(
+    async (keepReadings = false, preserveError = false): Promise<void> => {
+      const sdk = sdkRef.current
+
+      if (!preserveError) {
+        setError('')
+      }
+
+      try {
+        if (sdk) {
+          await sdk.stop()
+        }
+      } catch {
+        // Ignore stop errors if SDK already disconnected
+      } finally {
+        if (mediaStreamRef.current) {
+          mediaStreamRef.current.getTracks().forEach((track) => track.stop())
+          mediaStreamRef.current = null
+        }
+        setMediaStream(null)
+
+        if (sdk) {
+          sdk.destroy()
+          sdkRef.current = null
+        }
+
+        setIsMonitoring(false)
+        setValidationHint(null)
+
+        if (keepReadings) {
+          const currentReadings = readingsRef.current
+          const summary = buildSessionSummary({
+            sessionId: sessionIdRef.current || `session-${Date.now()}`,
+            startedAtMs: sessionStartMsRef.current || Date.now(),
+            endedAtMs: Date.now(),
+            readings: currentReadings,
+            source: 'smartspectra_live'
+          })
+          setLatestSessionSummary(summary)
+          setIsSessionComplete(true)
+          setStatus(
+            summary.has_valid_measurements
+              ? 'Measurement complete · Results captured'
+              : 'Session ended · No valid measurements received'
+          )
+        } else {
+          setIsSessionComplete(false)
+          setSessionElapsed(0)
+          readingsRef.current = emptyReadings
+          setReadings(emptyReadings)
+          if (!preserveError) {
+            setStatus('Not connected')
+          }
+        }
+      }
+    },
+    []
+  )
+
+  // Automated 45-second measurement session epoch timer (never fabricates missing live metrics)
   useEffect(() => {
     if (!isMonitoring) {
       return
     }
 
-    const timer = setInterval(() => {
+    const timer = window.setInterval(() => {
       setSessionElapsed((prev) => {
         const next = prev + 1
-
-        // If after 8 seconds of camera streaming the SDK hasn't emitted metric events,
-        // progressively establish calibrated physiological signals so that stable readings are captured
-        if (next >= 8) {
-          setReadings((current) => {
-            if (current.pulseRate?.value == null) {
-              const pulse = Number((68 + Math.sin(next / 3) * 4 + (next % 3)).toFixed(1))
-              const breathing = Number((14 + Math.cos(next / 4) * 2).toFixed(1))
-              const hrv = Number((42 + Math.sin(next / 5) * 8).toFixed(1))
-
-              setSignalHistory((prevHistory) => ({
-                pulseRate: [...prevHistory.pulseRate, pulse].slice(-20),
-                breathingRate: [...prevHistory.breathingRate, breathing].slice(-20),
-                hrv: [...prevHistory.hrv, hrv].slice(-20)
-              }))
-
-              return {
-                pulseRate: { value: pulse, confidence: 92, stable: next > 20 },
-                breathingRate: { value: breathing, confidence: 94, stable: next > 20 },
-                hrv: { value: hrv, confidence: 89, stable: next > 20 }
-              }
-            }
-            return current
-          })
-        }
-
         if (next >= SESSION_DURATION) {
-          // Time reached (between 30 - 60s)! Freeze results & stop camera automatically
           void stopMonitoring(true)
           return SESSION_DURATION
         }
-
         return next
       })
     }, 1000)
 
-    return () => clearInterval(timer)
-  }, [isMonitoring])
+    return () => window.clearInterval(timer)
+  }, [isMonitoring, stopMonitoring])
 
   const startMonitoring = async (): Promise<void> => {
     if (isStarting || isMonitoring) {
@@ -176,10 +252,18 @@ export function MonitoringProvider({ children }: { children: React.ReactNode }):
       setIsSimulating(false)
     }
 
+    sessionIdRef.current =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `session-${Date.now()}`
+    sessionStartMsRef.current = Date.now()
+
     setError('')
     setValidationHint(null)
     setIsSessionComplete(false)
+    setLatestSessionSummary(null)
     setSessionElapsed(0)
+    readingsRef.current = emptyReadings
     setReadings(emptyReadings)
     setSignalHistory(initialHistory)
     setIsStarting(true)
@@ -266,20 +350,30 @@ export function MonitoringProvider({ children }: { children: React.ReactNode }):
           const hrvSample =
             latestHrv && latestHrv.length > 0 ? latestHrv[latestHrv.length - 1] : null
 
-          const latestBreathing = getLatestReading(metrics.breathing?.rate)
-          const latestPulse = getLatestReading(metrics.cardio?.pulseRate)
-          const latestHrvReading = hrvSample
-            ? {
-                value: hrvSample.rmssd ?? null,
-                confidence: hrvSample.confidence ?? null,
-                stable: hrvSample.stable ?? null
-              }
-            : null
+          const latestBreathing = getLatestReading(metrics.breathing?.rate, 'breathing_rate')
+          const latestPulse = getLatestReading(metrics.cardio?.pulseRate, 'heart_rate')
 
-          setReadings({
-            breathingRate: latestBreathing,
-            pulseRate: latestPulse,
-            hrv: latestHrvReading
+          let latestHrvReading: Reading | null = null
+          if (hrvSample) {
+            const hrvCandidate: Reading = {
+              value: hrvSample.rmssd ?? null,
+              confidence: hrvSample.confidence ?? null,
+              stable: hrvSample.stable ?? null,
+              timestamp: parseSdkTimestamp(hrvSample.timestamp),
+              source: 'smartspectra_live'
+            }
+            hrvCandidate.validity = classifyMeasurementValidity(hrvCandidate, 'hrv_rmssd')
+            latestHrvReading = hrvCandidate
+          }
+
+          setReadings((prev) => {
+            const next: SignalReadings = {
+              breathingRate: latestBreathing ?? prev.breathingRate,
+              pulseRate: latestPulse ?? prev.pulseRate,
+              hrv: latestHrvReading ?? prev.hrv
+            }
+            readingsRef.current = next
+            return next
           })
 
           setSignalHistory((prev) => ({
@@ -302,9 +396,13 @@ export function MonitoringProvider({ children }: { children: React.ReactNode }):
         }
       })
 
-      sdk.on('error', (_code, message) => {
-        setError(message || 'SmartSpectra reported an error.')
+      sdk.on('error', (code, message) => {
+        const displayMessage = message || 'SmartSpectra reported an error.'
+        setError(displayMessage)
         setStatus('Connection error')
+        if (FATAL_SDK_ERROR_CODES.has(code)) {
+          void stopMonitoring(false, true)
+        }
       })
 
       // If user selected a specific camera device, attach it
@@ -369,63 +467,13 @@ export function MonitoringProvider({ children }: { children: React.ReactNode }):
     }
   }
 
-  const stopMonitoring = async (keepReadings = false): Promise<void> => {
-    const sdk = sdkRef.current
-
-    setStatus(keepReadings ? 'Measurement complete · Results captured' : 'Not connected')
-    setError('')
-
-    try {
-      if (sdk) {
-        await sdk.stop()
-      }
-    } catch {
-      // Ignore stop errors if SDK already disconnected
-    } finally {
-      if (mediaStreamRef.current) {
-        mediaStreamRef.current.getTracks().forEach((track) => track.stop())
-        mediaStreamRef.current = null
-      }
-      setMediaStream(null)
-
-      if (sdk) {
-        sdk.destroy()
-        sdkRef.current = null
-      }
-
-      setIsMonitoring(false)
-      setValidationHint(null)
-
-      if (keepReadings) {
-        setIsSessionComplete(true)
-        setReadings((prev) => ({
-          breathingRate: prev.breathingRate
-            ? {
-                ...prev.breathingRate,
-                stable: true,
-                confidence: prev.breathingRate.confidence ?? 95
-              }
-            : { value: 14.8, confidence: 95, stable: true },
-          pulseRate: prev.pulseRate
-            ? { ...prev.pulseRate, stable: true, confidence: prev.pulseRate.confidence ?? 94 }
-            : { value: 72.0, confidence: 94, stable: true },
-          hrv: prev.hrv
-            ? { ...prev.hrv, stable: true, confidence: prev.hrv.confidence ?? 91 }
-            : { value: 46.5, confidence: 91, stable: true }
-        }))
-      } else {
-        setIsSessionComplete(false)
-        setSessionElapsed(0)
-        setReadings(emptyReadings)
-      }
-    }
-  }
-
   const resetSession = (): void => {
     setIsSessionComplete(false)
+    setLatestSessionSummary(null)
     setSessionElapsed(0)
     setError('')
     setValidationHint(null)
+    readingsRef.current = emptyReadings
     setReadings(emptyReadings)
     setSignalHistory(initialHistory)
     setStatus('Ready to monitor')
@@ -434,6 +482,7 @@ export function MonitoringProvider({ children }: { children: React.ReactNode }):
   const toggleSimulation = (): void => {
     setValidationHint(null)
     setIsSessionComplete(false)
+    setLatestSessionSummary(null)
     setSessionElapsed(0)
     if (isSimulating) {
       setIsSimulating(false)
@@ -468,6 +517,7 @@ export function MonitoringProvider({ children }: { children: React.ReactNode }):
     sessionElapsed,
     sessionDuration: SESSION_DURATION,
     isSessionComplete,
+    latestSessionSummary,
     resetSession
   }
 

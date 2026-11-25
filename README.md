@@ -34,17 +34,32 @@ The Signal Monitor includes:
 
 Live measurement requires a valid SmartSpectra configuration and available measurement credits on the Presage platform.
 
-### 4. Privacy Centre
+### 4. Privacy Centre & Opt-In Measurement History
 
-Transparent insight into device permissions, local signal processing, and user consent.
+Transparent insight into device permissions, local signal processing, and separate user consent toggles:
+- External Health AI data-sharing consent (off by default).
+- Automatic post-session explanations (off by default).
+- Persistent measurement history & trends (opt-in, off by default) with one-click session deletion.
+
+### 5. Health AI Assistant & Session Review
+
+Supported by the separate Python FastAPI backend (`focustellisense-health-api/`):
+- Explains valid live SmartSpectra measurements in clear, non-diagnostic language (including English, Nigerian Pidgin, Yorùbá, Hausa, Igbo, and French).
+- Multi-turn conversational Health AI with WHO, NHS, and AHA RAG references and urgent symptom safety triage.
+- API keys (`OPENAI_API_KEY`) stay strictly on the backend and are never exposed to Electron renderer/preload code.
+
+### 6. Daily Wellbeing Reminders (13:00 Default)
+
+Local Electron main-process scheduler defaulting to **1:00 PM (13:00)** local time, supporting custom times, enable/disable, 15-minute snooze, wake/resume recalculation, and zero automatic camera activation.
 
 ## Technology Stack
 
-- Electron 44
+- Electron 44 (runtime; TypeScript + Vite 8)
 - React 19
 - TypeScript 5.9
 - Vite 8
 - Presage SmartSpectra Node SDK v3.5
+- Python 3.12+ / FastAPI / Pydantic / SQLAlchemy (`focustellisense-health-api/`)
 
 ## Getting Started
 
@@ -85,7 +100,16 @@ SMARTSPECTRA_API_KEY=your_actual_api_key_here
 
 ### Running the Application
 
-Start the development server with HMR:
+1. Start the optional Python Health AI backend (Electron also attempts to auto-start it locally when `uvicorn` is installed):
+
+```bash
+cd focustellisense-health-api
+pip install -r requirements.txt
+cp .env.example .env
+uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+2. In the repository root, start the Electron desktop app with HMR:
 
 ```bash
 npm run dev

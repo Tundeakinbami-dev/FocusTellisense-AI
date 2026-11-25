@@ -1,14 +1,21 @@
-import { app, shell, BrowserWindow, ipcMain, session } from 'electron'
+import { app, shell, BrowserWindow, ipcMain, session, powerMonitor } from 'electron'
 import { join } from 'path'
 import { electronApp, optimizer, is } from '@electron-toolkit/utils'
 import { bindSmartSpectraIpc } from '@smartspectra/node-sdk/main'
 import dotenv from 'dotenv'
+import { ReminderService } from './services/reminderService'
+import { ReminderStatus } from './services/reminderSchedule'
+import { BackendService } from './services/backendService'
 
 dotenv.config()
 import icon from '../../resources/icon.png?asset'
 
+let mainWindowRef: BrowserWindow | null = null
+let reminderService: ReminderService | null = null
+let backendService: BackendService | null = null
+
 ipcMain.handle('smartspectra:get-api-key', () => {
-  const apiKey = process.env.SMARTSPECTRA_API_KEY
+  const apiKey = process.env.SMARTSPECTRA_API_KEY?.trim()
 
   if (!apiKey) {
     throw new Error('SmartSpectra API key is not configured.')
@@ -49,8 +56,16 @@ function createWindow(): void {
 
   bindSmartSpectraIpc(mainWindow)
 
+  mainWindowRef = mainWindow
+
   mainWindow.on('ready-to-show', () => {
     mainWindow.show()
+  })
+
+  mainWindow.on('closed', () => {
+    if (mainWindowRef === mainWindow) {
+      mainWindowRef = null
+    }
   })
 
   // Validate protocol before opening any URL in external browser
@@ -93,6 +108,101 @@ function createWindow(): void {
   }
 }
 
+function sendReminderStatusToRenderer(status: ReminderStatus): void {
+  if (mainWindowRef && !mainWindowRef.isDestroyed()) {
+    mainWindowRef.webContents.send('reminder:status-changed', status)
+  }
+}
+
+function openAppForReminderCheckIn(): void {
+  if (!mainWindowRef || mainWindowRef.isDestroyed()) {
+    createWindow()
+    if (mainWindowRef) {
+      const targetWin = mainWindowRef
+      targetWin.webContents.once('did-finish-load', () => {
+        if (!targetWin.isDestroyed()) {
+          targetWin.webContents.send('reminder:open-checkin')
+        }
+      })
+    }
+    return
+  }
+
+  if (mainWindowRef.isMinimized()) {
+    mainWindowRef.restore()
+  }
+  mainWindowRef.show()
+  mainWindowRef.focus()
+  mainWindowRef.webContents.send('reminder:open-checkin')
+}
+
+ipcMain.handle('reminder:get-status', () => {
+  if (!reminderService) {
+    throw new Error('Reminder service is not initialised.')
+  }
+  return reminderService.getStatus()
+})
+
+ipcMain.handle('reminder:update-settings', (_event, payload: unknown) => {
+  if (!reminderService) {
+    throw new Error('Reminder service is not initialised.')
+  }
+  if (!payload || typeof payload !== 'object') {
+    throw new Error('Invalid reminder settings payload.')
+  }
+  const obj = payload as Record<string, unknown>
+  const enabled = typeof obj.enabled === 'boolean' ? obj.enabled : undefined
+  const time = typeof obj.time === 'string' ? obj.time : undefined
+  return reminderService.updateSettings({ enabled, time })
+})
+
+ipcMain.handle('reminder:snooze', () => {
+  if (!reminderService) {
+    throw new Error('Reminder service is not initialised.')
+  }
+  return reminderService.snooze15Minutes()
+})
+
+ipcMain.handle('reminder:dismiss', () => {
+  if (!reminderService) {
+    throw new Error('Reminder service is not initialised.')
+  }
+  return reminderService.dismissActivePrompt()
+})
+
+ipcMain.handle('reminder:test-notification', () => {
+  if (!reminderService) {
+    throw new Error('Reminder service is not initialised.')
+  }
+  return reminderService.sendTestNotification()
+})
+
+ipcMain.handle('health:get-backend-status', async () => {
+  if (!backendService) {
+    throw new Error('Health backend manager is not initialised.')
+  }
+  return backendService.getStatus()
+})
+
+ipcMain.handle('health:proxy-request', async (_event, payload: unknown) => {
+  if (!backendService) {
+    throw new Error('Health backend manager is not initialised.')
+  }
+  if (!payload || typeof payload !== 'object') {
+    throw new Error('Invalid health request payload.')
+  }
+  const obj = payload as Record<string, unknown>
+  const path = typeof obj.path === 'string' ? obj.path : ''
+  const method = typeof obj.method === 'string' ? obj.method : 'GET'
+  const baseUrl = typeof obj.baseUrl === 'string' ? obj.baseUrl : undefined
+  return backendService.proxyRequest({
+    baseUrl,
+    path,
+    method,
+    body: obj.body
+  })
+})
+
 // This method will be called when Electron has finished
 // initialization and is ready to create browser windows.
 app.whenReady().then(() => {
@@ -133,6 +243,27 @@ app.whenReady().then(() => {
     }
   )
 
+  reminderService = new ReminderService({
+    onStatusChanged: (status) => {
+      sendReminderStatusToRenderer(status)
+    },
+    onOpenRequested: () => {
+      openAppForReminderCheckIn()
+    }
+  })
+  reminderService.start()
+
+  backendService = new BackendService()
+  void backendService.ensureStarted()
+
+  powerMonitor.on('resume', () => {
+    reminderService?.handleSystemResume()
+  })
+
+  powerMonitor.on('unlock-screen', () => {
+    reminderService?.handleSystemResume()
+  })
+
   createWindow()
 
   app.on('activate', function () {
@@ -140,6 +271,11 @@ app.whenReady().then(() => {
     // dock icon is clicked and there are no other windows open.
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })
+})
+
+app.on('before-quit', () => {
+  reminderService?.dispose()
+  backendService?.stop()
 })
 
 // Quit when all windows are closed, except on macOS. There, it's common
