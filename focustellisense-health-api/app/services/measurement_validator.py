@@ -82,3 +82,29 @@ def validate_measurement_summary(summary: MeasurementSummary) -> MeasurementVali
         rejected_reasons=rejected_reasons,
         quality_notes=quality_notes,
     )
+
+
+def extract_calibrating_live_measurements(summary: MeasurementSummary) -> list[MeasurementItem]:
+    """
+    Returns live optical readings that have a plausible numeric value but low ('calibrating')
+    confidence so conversational Health AI can discuss them transparently with accuracy caveats.
+    Never returns simulated, unavailable, or physiologically implausible values.
+    """
+    if summary.source != "smartspectra_live":
+        return []
+
+    calibrating: list[MeasurementItem] = []
+    for item in summary.measurements:
+        rule = _MEASUREMENT_RULES.get(item.measurement_type)
+        if rule is None:
+            continue
+        expected_unit, min_val, max_val, _ = rule
+        if (
+            item.source == "smartspectra_live"
+            and item.validity == "calibrating"
+            and item.unit == expected_unit
+            and item.value is not None
+            and (min_val <= item.value <= max_val)
+        ):
+            calibrating.append(item)
+    return calibrating

@@ -17,6 +17,7 @@ import {
 import { ExplainSessionResponse } from './types/health'
 import {
   explainCompletedSession,
+  hasLiveCapturedReadings,
   saveAuthorizedSession,
   syncBackendSettings
 } from './services/healthApi'
@@ -65,6 +66,7 @@ function AppContent(): React.JSX.Element {
   const [sessionExplanation, setSessionExplanation] = useState<ExplainSessionResponse | null>(null)
   const [explanationLoading, setExplanationLoading] = useState<boolean>(false)
   const [explanationError, setExplanationError] = useState<string>('')
+  const [lastAutoChattedSessionId, setLastAutoChattedSessionId] = useState<string | null>(null)
   const lastExplainedSessionIdRef = useRef<string | null>(null)
   const lastSavedSessionIdRef = useRef<string | null>(null)
 
@@ -548,6 +550,21 @@ function AppContent(): React.JSX.Element {
               aiSharingConsented={consentPreferences.aiSharingConsented}
               preferredLanguage={consentPreferences.preferredLanguage}
               latestSessionSummary={latestSessionSummary}
+              pendingAutoSessionId={
+                latestSessionSummary &&
+                consentPreferences.aiSharingConsented &&
+                hasLiveCapturedReadings(latestSessionSummary) &&
+                lastAutoChattedSessionId !== latestSessionSummary.session_id
+                  ? latestSessionSummary.session_id
+                  : null
+              }
+              onMarkAutoSessionStarted={(sessionId) => setLastAutoChattedSessionId(sessionId)}
+              onEnableAiSharing={() =>
+                handleUpdateConsentPreferences({
+                  ...consentPreferences,
+                  aiSharingConsented: true
+                })
+              }
               onChangeLanguage={(lang) =>
                 handleUpdateConsentPreferences({ ...consentPreferences, preferredLanguage: lang })
               }

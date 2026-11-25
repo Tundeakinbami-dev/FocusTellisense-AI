@@ -2,6 +2,7 @@ import { describe, it } from 'node:test'
 import assert from 'node:assert/strict'
 import {
   explainCompletedSession,
+  hasLiveCapturedReadings,
   normalizeBackendUrl,
   saveAuthorizedSession
 } from '../src/renderer/src/services/healthApi.ts'
@@ -81,5 +82,35 @@ describe('Phase 4: Health AI Client Security & Consent Gates', () => {
         }),
       /Measurement history is opt-in and currently disabled/
     )
+  })
+
+  it('allows calibrating live readings in chat helper while excluding simulations', () => {
+    const startMs = Date.UTC(2026, 10, 25, 10, 0, 0)
+    const calibratingSummary = buildSessionSummary({
+      sessionId: 'sess-cal-48',
+      startedAtMs: startMs,
+      endedAtMs: startMs + 48_000,
+      readings: {
+        breathingRate: { value: 31.8, confidence: 41, stable: false },
+        pulseRate: { value: 70.4, confidence: 13, stable: false },
+        hrv: null
+      },
+      source: 'smartspectra_live'
+    })
+    assert.equal(calibratingSummary.has_valid_measurements, false)
+    assert.equal(hasLiveCapturedReadings(calibratingSummary), true)
+
+    const simCalibrating = buildSessionSummary({
+      sessionId: 'sess-sim-48',
+      startedAtMs: startMs,
+      endedAtMs: startMs + 48_000,
+      readings: {
+        breathingRate: { value: 15, confidence: 90, stable: true },
+        pulseRate: { value: 72, confidence: 90, stable: true },
+        hrv: { value: 40, confidence: 90, stable: true }
+      },
+      source: 'development_simulation'
+    })
+    assert.equal(hasLiveCapturedReadings(simCalibrating), false)
   })
 })

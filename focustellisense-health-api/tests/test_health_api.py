@@ -1,8 +1,19 @@
 from pathlib import Path
+from unittest.mock import AsyncMock, patch
+import pytest
 from fastapi.testclient import TestClient
 from app.core.security import MEDICAL_DISCLAIMER, enforce_health_safety_text
 from app.main import create_app
 from app.repositories.session_repository import SqliteFallbackRepository
+
+
+@pytest.fixture(autouse=True)
+def _force_curated_fallback():
+    with patch(
+        "app.services.llm_service._call_llm_json",
+        new=AsyncMock(return_value=(None, "curated-rag-fallback")),
+    ):
+        yield
 
 
 def _build_client(tmp_path: Path) -> TestClient:

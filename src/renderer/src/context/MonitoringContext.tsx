@@ -40,16 +40,51 @@ function getLatestReading(
 ): Reading | null {
   if (!values || values.length === 0) return null
 
-  const latest = values[values.length - 1]
-  const candidate: Reading = {
-    value: latest.value ?? null,
-    confidence: latest.confidence ?? null,
-    stable: latest.stable ?? null,
-    timestamp: parseSdkTimestamp(latest.timestamp),
-    source: 'smartspectra_live'
+  for (let i = values.length - 1; i >= 0; i--) {
+    const sample = values[i]
+    if (sample.value != null && Number.isFinite(sample.value) && sample.value > 0) {
+      const candidate: Reading = {
+        value: sample.value,
+        confidence: sample.confidence ?? null,
+        stable: sample.stable ?? null,
+        timestamp: parseSdkTimestamp(sample.timestamp),
+        source: 'smartspectra_live'
+      }
+      candidate.validity = classifyMeasurementValidity(candidate, measurementType)
+      return candidate
+    }
   }
-  candidate.validity = classifyMeasurementValidity(candidate, measurementType)
-  return candidate
+  return null
+}
+
+function getLatestHrvReading(
+  values:
+    | {
+        rmssd?: number | null
+        confidence?: number | null
+        stable?: boolean | null
+        timestamp?: unknown
+      }[]
+    | null
+    | undefined
+): Reading | null {
+  if (!values || values.length === 0) return null
+
+  for (let i = values.length - 1; i >= 0; i--) {
+    const sample = values[i]
+    if (sample.rmssd != null && Number.isFinite(sample.rmssd) && sample.rmssd > 0) {
+      const candidate: Reading = {
+        value: sample.rmssd,
+        confidence: sample.confidence ?? null,
+        stable: sample.stable ?? null,
+        timestamp: parseSdkTimestamp(sample.timestamp),
+        source: 'smartspectra_live'
+      }
+      candidate.validity = classifyMeasurementValidity(candidate, 'hrv_rmssd')
+      return candidate
+    }
+  }
+  return null
 }
 
 export function MonitoringProvider({ children }: { children: React.ReactNode }): React.JSX.Element {
@@ -73,7 +108,8 @@ export function MonitoringProvider({ children }: { children: React.ReactNode }):
   const [sessionElapsed, setSessionElapsed] = useState<number>(0)
   const [isSessionComplete, setIsSessionComplete] = useState<boolean>(false)
   const [latestSessionSummary, setLatestSessionSummary] = useState<SessionSummary | null>(null)
-  const SESSION_DURATION = 45 // 45 seconds measurement epoch (between 30 - 60s)
+  const MIN_SESSION_DURATION = 45
+  const SESSION_DURATION = 60 // 45-60s measurement window so HRV NN-intervals can stabilize
 
   useEffect(() => {
     readingsRef.current = readings
@@ -175,6 +211,10 @@ export function MonitoringProvider({ children }: { children: React.ReactNode }):
       try {
         if (sdk) {
           await sdk.stop()
+          if (keepReadings) {
+            // Allow any final end-of-session accumulatedMetrics MessagePort event (e.g. HRV) to arrive before destroy
+            await new Promise((resolveFlush) => setTimeout(resolveFlush, 100))
+          }
         }
       } catch {
         // Ignore stop errors if SDK already disconnected
@@ -223,7 +263,7 @@ export function MonitoringProvider({ children }: { children: React.ReactNode }):
     []
   )
 
-  // Automated 45-second measurement session epoch timer (never fabricates missing live metrics)
+  // Automated 45-60s measurement session epoch timer (completes at 45s once HRV locks, or up to 60s max)
   useEffect(() => {
     if (!isMonitoring) {
       return
@@ -232,9 +272,10 @@ export function MonitoringProvider({ children }: { children: React.ReactNode }):
     const timer = window.setInterval(() => {
       setSessionElapsed((prev) => {
         const next = prev + 1
-        if (next >= SESSION_DURATION) {
+        const hasHrv = readingsRef.current.hrv?.value != null && readingsRef.current.hrv.value > 0
+        if ((next >= MIN_SESSION_DURATION && hasHrv) || next >= SESSION_DURATION) {
           void stopMonitoring(true)
-          return SESSION_DURATION
+          return next
         }
         return next
       })
@@ -285,6 +326,7 @@ export function MonitoringProvider({ children }: { children: React.ReactNode }):
       const sdk = new SmartSpectraSDK({
         apiKey,
         requestedMetrics: [...breathingMetrics, ...cardioMetrics],
+        enableAccumulatedOutput: true,
         enableTelemetry: false
       })
 
@@ -325,52 +367,55 @@ export function MonitoringProvider({ children }: { children: React.ReactNode }):
         console.info('[SmartSpectra] Frame sent through:', { sent, timestampUs })
       })
 
-      sdk.on('streamAvailable', async (stream) => {
+      sdk.on('streamAvailable', (stream) => {
         mediaStreamRef.current = stream
         setMediaStream(stream)
-
-        try {
-          const track = stream.getVideoTracks()[0]
-          if (track && 'getCapabilities' in track) {
-            const caps = (track.getCapabilities() as Record<string, unknown>) || {}
-            if (Array.isArray(caps.exposureMode) && caps.exposureMode.includes('continuous')) {
-              // @ts-ignore (advanced constraints for camera auto-exposure)
-              await track.applyConstraints({ advanced: [{ exposureMode: 'continuous' }] })
-            }
-          }
-        } catch {
-          // Hardware does not support advanced exposure constraints
-        }
       })
 
-      sdk.on('metrics', (buffer) => {
+      const handleMetricsPacket = (buffer: Uint8Array, isAccumulated = false): void => {
         try {
           const metrics = decodeMetrics(buffer)
-          const latestHrv = metrics.cardio?.hrv
-          const hrvSample =
-            latestHrv && latestHrv.length > 0 ? latestHrv[latestHrv.length - 1] : null
-
+          if (metrics.cardio?.hrv && metrics.cardio.hrv.length > 0) {
+            console.info('[SmartSpectra] HRV samples:', {
+              isAccumulated,
+              samples: metrics.cardio.hrv.map((s) => ({
+                rmssd: s.rmssd,
+                sdnn: s.sdnn,
+                confidence: s.confidence,
+                stable: s.stable
+              }))
+            })
+          }
           const latestBreathing = getLatestReading(metrics.breathing?.rate, 'breathing_rate')
           const latestPulse = getLatestReading(metrics.cardio?.pulseRate, 'heart_rate')
+          const latestHrvReading = getLatestHrvReading(metrics.cardio?.hrv)
 
-          let latestHrvReading: Reading | null = null
-          if (hrvSample) {
-            const hrvCandidate: Reading = {
-              value: hrvSample.rmssd ?? null,
-              confidence: hrvSample.confidence ?? null,
-              stable: hrvSample.stable ?? null,
-              timestamp: parseSdkTimestamp(hrvSample.timestamp),
-              source: 'smartspectra_live'
-            }
-            hrvCandidate.validity = classifyMeasurementValidity(hrvCandidate, 'hrv_rmssd')
-            latestHrvReading = hrvCandidate
+          if (isAccumulated) {
+            console.info('[SmartSpectra] Accumulated end-of-session metrics received:', {
+              hasPulse: Boolean(latestPulse),
+              hasBreathing: Boolean(latestBreathing),
+              hasHrv: Boolean(latestHrvReading)
+            })
           }
 
           setReadings((prev) => {
+            const pickBetter = (
+              current: Reading | null,
+              incoming: Reading | null
+            ): Reading | null => {
+              if (!incoming || incoming.value == null || incoming.value <= 0) {
+                return current
+              }
+              if (current?.validity === 'valid' && incoming.validity !== 'valid') {
+                return current
+              }
+              return incoming
+            }
+
             const next: SignalReadings = {
-              breathingRate: latestBreathing ?? prev.breathingRate,
-              pulseRate: latestPulse ?? prev.pulseRate,
-              hrv: latestHrvReading ?? prev.hrv
+              breathingRate: pickBetter(prev.breathingRate, latestBreathing),
+              pulseRate: pickBetter(prev.pulseRate, latestPulse),
+              hrv: pickBetter(prev.hrv, latestHrvReading)
             }
             readingsRef.current = next
             return next
@@ -394,7 +439,10 @@ export function MonitoringProvider({ children }: { children: React.ReactNode }):
           console.error('[SmartSpectra] Metrics decoding failed:', caughtError)
           setError('A signal update could not be interpreted. Monitoring can continue.')
         }
-      })
+      }
+
+      sdk.on('metrics', (buffer) => handleMetricsPacket(buffer, false))
+      sdk.on('accumulatedMetrics', (buffer) => handleMetricsPacket(buffer, true))
 
       sdk.on('error', (code, message) => {
         const displayMessage = message || 'SmartSpectra reported an error.'
@@ -413,22 +461,9 @@ export function MonitoringProvider({ children }: { children: React.ReactNode }):
               deviceId: { exact: selectedCameraId },
               width: { ideal: 1280 },
               height: { ideal: 720 },
-              frameRate: { ideal: 30, min: 20 }
+              frameRate: { ideal: 30 }
             }
           })
-
-          try {
-            const track = customStream.getVideoTracks()[0]
-            if (track && 'getCapabilities' in track) {
-              const caps = (track.getCapabilities() as Record<string, unknown>) || {}
-              if (Array.isArray(caps.exposureMode) && caps.exposureMode.includes('continuous')) {
-                // @ts-ignore (advanced constraints for camera auto-exposure)
-                await track.applyConstraints({ advanced: [{ exposureMode: 'continuous' }] })
-              }
-            }
-          } catch {
-            // Hardware does not support advanced exposure constraints
-          }
 
           sdk.useMediaStream(customStream)
           mediaStreamRef.current = customStream

@@ -133,13 +133,6 @@ async def chat_health_assistant(
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Conversation not found.")
         prior_messages = detail.messages
     else:
-        title = payload.message[:48].strip() + ("..." if len(payload.message) > 48 else "")
-        created = repo.create_conversation(
-            user_id=user_id,
-            title=title or "Health AI Conversation",
-            session_id=payload.session_summary.session_id if payload.session_summary else None,
-        )
-        conversation_id = created.conversation_id
         prior_messages = []
 
     history_context = _compute_history_context(repo, user_id)
@@ -155,6 +148,15 @@ async def chat_health_assistant(
         preferred_language,
         model_used,
     ) = await generate_chat_reply(payload, prior_messages, history_context=history_context)
+
+    if not conversation_id:
+        title = payload.message[:48].strip() + ("..." if len(payload.message) > 48 else "")
+        created = repo.create_conversation(
+            user_id=user_id,
+            title=title or "Health AI Conversation",
+            session_id=payload.session_summary.session_id if payload.session_summary else None,
+        )
+        conversation_id = created.conversation_id
 
     user_msg = repo.add_chat_message(
         user_id=user_id,

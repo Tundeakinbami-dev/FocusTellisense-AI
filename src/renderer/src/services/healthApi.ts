@@ -121,6 +121,13 @@ export async function askHealthAssistant(params: {
   })
 }
 
+export function hasLiveCapturedReadings(summary: SessionSummary | null | undefined): boolean {
+  if (!summary || summary.source !== 'smartspectra_live') {
+    return false
+  }
+  return summary.measurements.some((m) => m.value != null && m.validity !== 'unavailable')
+}
+
 export async function sendHealthChatMessage(params: {
   baseUrl: string
   message: string
@@ -130,7 +137,7 @@ export async function sendHealthChatMessage(params: {
   sessionSummary: SessionSummary | null
 }): Promise<ChatResponse> {
   const consentedSummary =
-    params.aiSharingConsented && params.sessionSummary?.has_valid_measurements
+    params.aiSharingConsented && hasLiveCapturedReadings(params.sessionSummary)
       ? params.sessionSummary
       : null
 

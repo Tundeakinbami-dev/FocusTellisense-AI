@@ -35,6 +35,11 @@ function SessionReview({
     )
   }
 
+  const hasCalibratingReadings =
+    !sessionSummary.has_valid_measurements &&
+    sessionSummary.source === 'smartspectra_live' &&
+    sessionSummary.measurements.some((m) => m.value != null && m.validity === 'calibrating')
+
   return (
     <article className="info-card session-review-card">
       <div className="session-review-header">
@@ -57,7 +62,11 @@ function SessionReview({
                   : 'Explain this session'}
             </button>
           )}
-          <button type="button" className="secondary-button" onClick={onOpenHealthAssistant}>
+          <button
+            type="button"
+            className={hasCalibratingReadings ? 'primary-button' : 'secondary-button'}
+            onClick={onOpenHealthAssistant}
+          >
             Ask Health AI →
           </button>
         </div>
@@ -80,8 +89,9 @@ function SessionReview({
         <div className="signal-validation-alert" role="status">
           <span className="validation-alert-dot">●</span>
           <span>
-            Automatic Health AI explanation skipped: no valid live physiological measurements were
-            verified in this session.
+            {hasCalibratingReadings
+              ? 'Preliminary readings were captured while calibrating (low optical confidence). Click Ask Health AI → to review what these numbers indicate, their limitations, and whether to retake or seek a check-up.'
+              : 'Automatic Health AI explanation skipped: no valid live physiological measurements were verified in this session.'}
           </span>
         </div>
       )}

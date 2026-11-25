@@ -1,10 +1,11 @@
-import React, { useCallback, useEffect, useState } from 'react'
+import React, { useCallback, useEffect, useRef, useState } from 'react'
 import { ChatMessage, ConversationSummary } from '../types/health'
 import { SessionSummary } from '../types/session'
 import { PreferredLanguage } from '../types/settings'
 import {
   deleteHealthConversation,
   getHealthConversation,
+  hasLiveCapturedReadings,
   listHealthConversations,
   sendHealthChatMessage
 } from '../services/healthApi'
@@ -14,17 +15,21 @@ interface HealthAssistantProps {
   aiSharingConsented: boolean
   preferredLanguage: PreferredLanguage
   latestSessionSummary: SessionSummary | null
+  pendingAutoSessionId: string | null
+  onMarkAutoSessionStarted: (sessionId: string) => void
+  onEnableAiSharing: () => void
   onChangeLanguage: (lang: PreferredLanguage) => void
   onOpenPrivacy: () => void
 }
 
-const PRESET_QUESTIONS = [
-  'What does my heart rate mean?',
-  'Why might my breathing rate have changed?',
-  'What is HRV?',
-  'Can you explain my latest monitoring session?',
-  'How does my current measurement compare with my previous measurements?',
-  'What should I discuss with my doctor?'
+/** Suggested questions shown below the input as lightweight shortcuts. */
+const SUGGESTED_QUESTIONS = [
+  'Is my reading okay, or should I go for a check-up?',
+  'What are the implications of these readings?',
+  'What steps should I take next?',
+  'Explain my latest monitoring session.',
+  'What is HRV and why does it matter?',
+  'How do my readings compare to healthy ranges?'
 ]
 
 const LANGUAGES: { value: PreferredLanguage; label: string }[] = [
@@ -36,11 +41,22 @@ const LANGUAGES: { value: PreferredLanguage; label: string }[] = [
   { value: 'french', label: 'French' }
 ]
 
+/** Auto-resize a textarea to its content height (up to maxRows). */
+function autoResizeTextarea(el: HTMLTextAreaElement, maxRows = 6): void {
+  el.style.height = 'auto'
+  const lineHeight = parseInt(getComputedStyle(el).lineHeight || '22', 10)
+  const maxHeight = lineHeight * maxRows + 20
+  el.style.height = `${Math.min(el.scrollHeight, maxHeight)}px`
+}
+
 function HealthAssistant({
   backendUrl,
   aiSharingConsented,
   preferredLanguage,
   latestSessionSummary,
+  pendingAutoSessionId,
+  onMarkAutoSessionStarted,
+  onEnableAiSharing,
   onChangeLanguage,
   onOpenPrivacy
 }: HealthAssistantProps): React.JSX.Element {
@@ -58,9 +74,25 @@ function HealthAssistant({
   const [isLoading, setIsLoading] = useState<boolean>(false)
   const [error, setError] = useState<string>('')
 
-  const hasConsentedLiveSession = Boolean(
+  const textareaRef = useRef<HTMLTextAreaElement>(null)
+  const chatEndRef = useRef<HTMLDivElement>(null)
+
+  const hasVerifiedLiveSession = Boolean(
     aiSharingConsented && latestSessionSummary?.has_valid_measurements
   )
+  const hasPreliminaryLiveSession = Boolean(
+    aiSharingConsented &&
+    !latestSessionSummary?.has_valid_measurements &&
+    hasLiveCapturedReadings(latestSessionSummary)
+  )
+  const hasCapturedSessionPendingConsent = Boolean(
+    !aiSharingConsented && hasLiveCapturedReadings(latestSessionSummary)
+  )
+
+  /** Scroll the chat feed to the bottom whenever messages change. */
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' })
+  }, [messages, isLoading])
 
   const refreshConversationList = useCallback(async (): Promise<void> => {
     try {
@@ -81,6 +113,7 @@ function HealthAssistant({
       const detail = await getHealthConversation(backendUrl, conversationId)
       setActiveConversationId(detail.conversation_id)
       setMessages(detail.messages)
+      setLatestMeta(null)
     } catch (caughtError) {
       setError(caughtError instanceof Error ? caughtError.message : 'Unable to load conversation.')
     }
@@ -108,50 +141,139 @@ function HealthAssistant({
     }
   }
 
-  const submitMessage = async (rawMessage: string): Promise<void> => {
-    const trimmed = rawMessage.trim()
-    if (trimmed.length < 2 || isLoading) return
+  const submitMessage = useCallback(
+    async (rawMessage: string, forceNewConversation = false): Promise<void> => {
+      const trimmed = rawMessage.trim()
+      if (trimmed.length < 2 || isLoading) return
 
-    setIsLoading(true)
-    setError('')
-    try {
-      const resp = await sendHealthChatMessage({
-        baseUrl: backendUrl,
-        message: trimmed,
-        conversationId: activeConversationId,
-        aiSharingConsented,
-        preferredLanguage,
-        sessionSummary: latestSessionSummary
-      })
-      setActiveConversationId(resp.conversation_id)
-      setMessages((prev) => [...prev, resp.user_message, resp.assistant_message])
-      setLatestMeta({
-        limitations: resp.limitations,
-        questionsForDoctor: resp.questions_for_doctor,
-        disclaimer: resp.disclaimer,
-        modelUsed: resp.model_used,
-        urgentWarning: resp.urgent_warning
-      })
+      setIsLoading(true)
+      setError('')
+
+      // Optimistically show the user message immediately so the chat feels instant
+      const optimisticUser: ChatMessage = {
+        message_id: `optimistic-${Date.now()}`,
+        conversation_id: activeConversationId ?? '',
+        role: 'user',
+        content: trimmed,
+        used_measurements: [],
+        references: [],
+        urgent_warning: null,
+        created_at: new Date().toISOString()
+      }
+      setMessages((prev) => (forceNewConversation ? [optimisticUser] : [...prev, optimisticUser]))
       setQuestion('')
-      await refreshConversationList()
-    } catch (caughtError) {
-      setError(
-        caughtError instanceof Error
-          ? `${caughtError.message}. Verify the Health AI backend is running at ${backendUrl}.`
-          : 'Health AI backend is currently unavailable. Local monitoring continues normally.'
+      if (textareaRef.current) {
+        textareaRef.current.style.height = 'auto'
+      }
+
+      try {
+        const resp = await sendHealthChatMessage({
+          baseUrl: backendUrl,
+          message: trimmed,
+          conversationId: forceNewConversation ? null : activeConversationId,
+          aiSharingConsented,
+          preferredLanguage,
+          sessionSummary: latestSessionSummary
+        })
+        setActiveConversationId(resp.conversation_id)
+        // Replace optimistic placeholder with server-confirmed messages
+        setMessages((prev) => {
+          const withoutOptimistic = prev.filter((m) => m.message_id !== optimisticUser.message_id)
+          return [...withoutOptimistic, resp.user_message, resp.assistant_message]
+        })
+        setLatestMeta({
+          limitations: resp.limitations,
+          questionsForDoctor: resp.questions_for_doctor,
+          disclaimer: resp.disclaimer,
+          modelUsed: resp.model_used,
+          urgentWarning: resp.urgent_warning
+        })
+        await refreshConversationList()
+      } catch (caughtError) {
+        // Remove the optimistic message so the user sees the error state clearly
+        setMessages((prev) => prev.filter((m) => m.message_id !== optimisticUser.message_id))
+        setError(
+          caughtError instanceof Error
+            ? `${caughtError.message}. Verify the Health AI backend is running at ${backendUrl}.`
+            : 'Health AI backend is currently unavailable. Local monitoring continues normally.'
+        )
+      } finally {
+        setIsLoading(false)
+      }
+    },
+    [
+      activeConversationId,
+      aiSharingConsented,
+      backendUrl,
+      isLoading,
+      latestSessionSummary,
+      preferredLanguage,
+      refreshConversationList
+    ]
+  )
+
+  /** Auto-explain a completed session when the user opens Health AI. */
+  useEffect(() => {
+    if (
+      !pendingAutoSessionId ||
+      !aiSharingConsented ||
+      !hasLiveCapturedReadings(latestSessionSummary) ||
+      isLoading
+    ) {
+      return
+    }
+
+    onMarkAutoSessionStarted(pendingAutoSessionId)
+    void Promise.resolve().then(() =>
+      submitMessage(
+        'Please explain my completed monitoring session measurements, what they indicate, any signal-quality caveats, and what next steps or check-up guidance I should consider.',
+        true
       )
-    } finally {
-      setIsLoading(false)
+    )
+  }, [
+    aiSharingConsented,
+    isLoading,
+    latestSessionSummary,
+    onMarkAutoSessionStarted,
+    pendingAutoSessionId,
+    submitMessage
+  ])
+
+  const handleTextareaChange = (e: React.ChangeEvent<HTMLTextAreaElement>): void => {
+    setQuestion(e.target.value)
+    autoResizeTextarea(e.target)
+  }
+
+  const handleTextareaKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>): void => {
+    // Enter sends; Shift+Enter inserts newline
+    if (e.key === 'Enter' && !e.shiftKey) {
+      e.preventDefault()
+      void submitMessage(question)
     }
   }
 
+  const sessionContextStyle = hasVerifiedLiveSession
+    ? { backgroundColor: 'rgba(34, 197, 94, 0.15)', color: '#15803d' }
+    : hasPreliminaryLiveSession
+      ? { backgroundColor: 'rgba(234, 179, 8, 0.16)', color: '#a16207' }
+      : undefined
+
+  const sessionContextLabel = hasVerifiedLiveSession
+    ? '● Consented live session context attached'
+    : hasPreliminaryLiveSession
+      ? '● Preliminary live readings attached (calibrating confidence)'
+      : aiSharingConsented
+        ? 'General mode · No live session captured yet'
+        : 'General mode · Biometric AI sharing disabled'
+
   return (
     <section className="health-assistant-layout">
-      <article className="focus-card">
+      {/* ── Header card: title + controls + context banner ── */}
+      <article className="focus-card health-chat-header-card">
         <div className="session-review-header">
           <div>
-            <span className="eyebrow">CONVERSATIONAL HEALTH INTELLIGENCE</span>
-            <h3>Understand your physiological signals.</h3>
+            <span className="eyebrow">CONVERSATIONAL HEALTH AI</span>
+            <h3>Ask anything about your physiological signals.</h3>
           </div>
           <div className="session-review-actions">
             <select
@@ -181,37 +303,52 @@ function HealthAssistant({
           </div>
         </div>
 
-        <p>
-          Continue a conversation about pulse, breathing rate, and HRV (RMSSD), or review your
-          latest consented monitoring session in your preferred language.
-        </p>
-
+        {/* Live session context pill + consent actions */}
         <div className="health-context-banner">
-          <span
-            className="status-pill"
-            style={
-              hasConsentedLiveSession
-                ? { backgroundColor: 'rgba(34, 197, 94, 0.15)', color: '#15803d' }
-                : undefined
-            }
-          >
-            {hasConsentedLiveSession
-              ? '● Consented live session context attached'
-              : aiSharingConsented
-                ? 'General mode · No valid live session captured yet'
-                : 'General mode · Biometric AI sharing disabled'}
+          <span className="status-pill" style={sessionContextStyle}>
+            {sessionContextLabel}
           </span>
+          {latestMeta && (
+            <span
+              className="status-pill"
+              style={
+                latestMeta.modelUsed === 'curated-rag-fallback'
+                  ? {
+                      backgroundColor: 'rgba(234, 179, 8, 0.16)',
+                      color: '#a16207',
+                      fontSize: '11px'
+                    }
+                  : {
+                      backgroundColor: 'rgba(14, 116, 144, 0.12)',
+                      color: '#0e7490',
+                      fontSize: '11px'
+                    }
+              }
+            >
+              {latestMeta.modelUsed === 'curated-rag-fallback'
+                ? 'Curated offline fallback · Verify Gemini key or internet'
+                : `via ${latestMeta.modelUsed}`}
+            </span>
+          )}
           {!aiSharingConsented && (
-            <button type="button" className="secondary-button" onClick={onOpenPrivacy}>
-              Review AI Consent
-            </button>
+            <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
+              {hasCapturedSessionPendingConsent && (
+                <button type="button" className="primary-button" onClick={onEnableAiSharing}>
+                  Allow AI Sharing &amp; Explain Session
+                </button>
+              )}
+              <button type="button" className="secondary-button" onClick={onOpenPrivacy}>
+                Review AI Consent
+              </button>
+            </div>
           )}
         </div>
 
+        {/* Saved conversations switcher */}
         {conversations.length > 0 && (
           <div className="conversation-switcher-row">
             <span className="card-label" style={{ marginRight: '8px' }}>
-              SAVED CHATS:
+              SAVED:
             </span>
             {conversations.slice(0, 5).map((conv) => (
               <button
@@ -227,78 +364,31 @@ function HealthAssistant({
             ))}
           </div>
         )}
-
-        <div className="preset-questions-grid">
-          {PRESET_QUESTIONS.map((preset) => (
-            <button
-              key={preset}
-              type="button"
-              className="preset-question-chip"
-              disabled={isLoading}
-              onClick={() => void submitMessage(preset)}
-            >
-              {preset}
-            </button>
-          ))}
-        </div>
-
-        <form
-          className="health-ask-form"
-          onSubmit={(e) => {
-            e.preventDefault()
-            void submitMessage(question)
-          }}
-        >
-          <input
-            type="text"
-            className="health-question-input"
-            placeholder="Ask a follow-up question about your measurements or wellbeing..."
-            value={question}
-            disabled={isLoading}
-            onChange={(e) => setQuestion(e.target.value)}
-            aria-label="Ask a health question"
-          />
-          <button
-            type="submit"
-            className="primary-button"
-            disabled={isLoading || question.trim().length < 2}
-          >
-            {isLoading ? 'Generating...' : 'Send'}
-          </button>
-        </form>
-
-        {error && (
-          <p className="signal-error" role="alert">
-            {error}
-          </p>
-        )}
       </article>
 
+      {/* ── Urgent safety banner ── */}
       {latestMeta?.urgentWarning && (
         <div className="urgent-triage-banner" role="alert">
-          <strong>Urgent Symptom Safety Guidance</strong>
+          <strong>⚠ Urgent Symptom Safety Guidance</strong>
           <p>{latestMeta.urgentWarning}</p>
         </div>
       )}
 
-      <div className="health-answers-feed">
-        {messages.length === 0 ? (
-          <article className="info-card">
-            <span className="card-label">GUIDANCE &amp; BOUNDARIES</span>
-            <h3>Informational support, not diagnosis.</h3>
-            <p>
-              Select a suggested prompt or start a conversation above. FocusTellisense Health AI
-              retains active thread context, uses WHO/NHS/AHA reference materials, and never invents
-              missing measurements or claims optical sensing establishes medical safety.
-            </p>
-          </article>
-        ) : (
-          <article className="info-card health-answer-card">
-            <div className="answer-question-header">
-              <span className="card-label">CONVERSATION THREAD</span>
-              {latestMeta && <span className="status-pill">{latestMeta.modelUsed}</span>}
+      {/* ── Main chat pane: feed + compose ── */}
+      <article className="focus-card health-chat-pane">
+        {/* Scrollable conversation feed */}
+        <div className="chat-feed-scroll" aria-live="polite" aria-label="Conversation">
+          {messages.length === 0 && !isLoading ? (
+            <div className="chat-empty-state">
+              <span className="chat-empty-icon">💬</span>
+              <p className="chat-empty-title">Start a conversation</p>
+              <p className="chat-empty-sub">
+                Type a question below or tap a suggestion. FocusTellisense Health AI uses
+                WHO&thinsp;/&thinsp;NHS&thinsp;/&thinsp;AHA references and never diagnoses — only
+                informs and guides.
+              </p>
             </div>
-
+          ) : (
             <div className="chat-thread-list">
               {messages.map((msg) => (
                 <div key={msg.message_id} className={`chat-bubble chat-role-${msg.role}`}>
@@ -318,12 +408,16 @@ function HealthAssistant({
                       {msg.used_measurements.map((m) => (
                         <div
                           key={m.measurement_type}
-                          className="metric-summary-chip validity-valid"
+                          className={`metric-summary-chip validity-${m.validity}`}
                         >
                           <span className="chip-type">{m.measurement_type.replace('_', ' ')}</span>
                           <strong>
                             {m.value?.toFixed(1)} {m.unit}
                           </strong>
+                          <small>
+                            {m.validity}
+                            {m.signal_quality != null ? ` · ${Math.round(m.signal_quality)}%` : ''}
+                          </small>
                         </div>
                       ))}
                     </div>
@@ -340,30 +434,118 @@ function HealthAssistant({
                   )}
                 </div>
               ))}
-            </div>
 
-            {latestMeta && (
-              <div className="explanation-body">
-                <div className="explanation-block">
-                  <span className="card-label">MEASUREMENT LIMITATIONS</span>
-                  <p>{latestMeta.limitations}</p>
+              {/* AI typing / waiting indicator */}
+              {isLoading && (
+                <div className="chat-bubble chat-role-assistant chat-typing-indicator">
+                  <span className="chat-role-tag">FocusTellisense Health AI</span>
+                  <span className="typing-dots">
+                    <span />
+                    <span />
+                    <span />
+                  </span>
                 </div>
-                {latestMeta.questionsForDoctor.length > 0 && (
-                  <div className="explanation-block">
-                    <span className="card-label">QUESTIONS FOR YOUR DOCTOR</span>
-                    <ul className="doctor-questions-list">
-                      {latestMeta.questionsForDoctor.map((q) => (
-                        <li key={q}>{q}</li>
-                      ))}
-                    </ul>
-                  </div>
-                )}
-                <p className="health-disclaimer-note">{latestMeta.disclaimer}</p>
+              )}
+            </div>
+          )}
+          <div ref={chatEndRef} />
+        </div>
+
+        {/* Measurement limitations + doctor questions (shown after first reply) */}
+        {latestMeta && (
+          <div className="explanation-body chat-meta-footer">
+            <div className="explanation-block">
+              <span className="card-label">
+                {messages.at(-1)?.used_measurements.length
+                  ? 'MEASUREMENT LIMITATIONS'
+                  : 'GUIDANCE NOTES & LIMITATIONS'}
+              </span>
+              <p>{latestMeta.limitations}</p>
+            </div>
+            {latestMeta.questionsForDoctor.length > 0 && (
+              <div className="explanation-block">
+                <span className="card-label">QUESTIONS FOR YOUR DOCTOR</span>
+                <ul className="doctor-questions-list">
+                  {latestMeta.questionsForDoctor.map((q) => (
+                    <li key={q}>{q}</li>
+                  ))}
+                </ul>
               </div>
             )}
-          </article>
+            <p className="health-disclaimer-note">{latestMeta.disclaimer}</p>
+          </div>
         )}
-      </div>
+
+        {/* ── Compose area: pinned below the feed ── */}
+        <div className="chat-compose-area">
+          {error && (
+            <p className="signal-error" role="alert" style={{ marginBottom: '8px' }}>
+              {error}
+            </p>
+          )}
+
+          {/* Suggested questions as lightweight chips above the input */}
+          <div className="suggested-questions-row">
+            <span className="suggested-label">Suggestions:</span>
+            {SUGGESTED_QUESTIONS.map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                className="preset-question-chip"
+                disabled={isLoading}
+                onClick={() => void submitMessage(preset)}
+              >
+                {preset}
+              </button>
+            ))}
+          </div>
+
+          {/* Multi-line free-form input */}
+          <form
+            className="chat-input-form"
+            onSubmit={(e) => {
+              e.preventDefault()
+              void submitMessage(question)
+            }}
+          >
+            <textarea
+              ref={textareaRef}
+              className="chat-textarea"
+              placeholder="Ask anything about your heart rate, breathing, HRV, or what your readings mean… (Enter to send · Shift+Enter for new line)"
+              rows={2}
+              value={question}
+              disabled={isLoading}
+              onChange={handleTextareaChange}
+              onKeyDown={handleTextareaKeyDown}
+              aria-label="Type your health question"
+            />
+            <button
+              type="submit"
+              className="chat-send-button primary-button"
+              disabled={isLoading || question.trim().length < 2}
+              aria-label="Send message"
+            >
+              {isLoading ? (
+                <span className="send-spinner" />
+              ) : (
+                <svg
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.2"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                >
+                  <line x1="22" y1="2" x2="11" y2="13" />
+                  <polygon points="22 2 15 22 11 13 2 9 22 2" />
+                </svg>
+              )}
+            </button>
+          </form>
+        </div>
+      </article>
     </section>
   )
 }

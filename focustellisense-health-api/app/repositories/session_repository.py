@@ -66,6 +66,59 @@ class SqliteFallbackRepository:
         conn.row_factory = sqlite3.Row
         return conn
 
+    def _table_columns(self, conn: sqlite3.Connection, table_name: str) -> set[str]:
+        rows = conn.execute(f"PRAGMA table_info({table_name})").fetchall()
+        return {str(row["name"]) for row in rows}
+
+    def _migrate_legacy_tables(self, conn: sqlite3.Connection) -> None:
+        settings_cols = self._table_columns(conn, "user_settings")
+        if settings_cols and "user_id" not in settings_cols:
+            conn.execute("ALTER TABLE user_settings RENAME TO user_settings_legacy")
+            conn.execute(
+                """
+                CREATE TABLE user_settings (
+                    user_id TEXT PRIMARY KEY,
+                    history_enabled INTEGER NOT NULL DEFAULT 0,
+                    ai_sharing_consented INTEGER NOT NULL DEFAULT 0,
+                    auto_explain_enabled INTEGER NOT NULL DEFAULT 0,
+                    preferred_language TEXT NOT NULL DEFAULT 'english',
+                    reminder_enabled INTEGER NOT NULL DEFAULT 1,
+                    reminder_time TEXT NOT NULL DEFAULT '13:00'
+                )
+                """
+            )
+            legacy_rows = conn.execute("SELECT * FROM user_settings_legacy").fetchall()
+            for idx, row in enumerate(legacy_rows):
+                uid = "local-default-user" if idx == 0 else f"legacy-user-{idx}"
+                conn.execute(
+                    """
+                    INSERT OR IGNORE INTO user_settings (
+                        user_id, history_enabled, ai_sharing_consented, auto_explain_enabled,
+                        preferred_language, reminder_enabled, reminder_time
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    (
+                        uid,
+                        int(row["history_enabled"]),
+                        int(row["ai_sharing_consented"]),
+                        int(row["auto_explain_enabled"]),
+                        "english",
+                        int(row["reminder_enabled"]),
+                        str(row["reminder_time"]),
+                    ),
+                )
+            conn.execute("DROP TABLE user_settings_legacy")
+        elif settings_cols and "preferred_language" not in settings_cols:
+            conn.execute(
+                "ALTER TABLE user_settings ADD COLUMN preferred_language TEXT NOT NULL DEFAULT 'english'"
+            )
+
+        session_cols = self._table_columns(conn, "sessions")
+        if session_cols and "user_id" not in session_cols:
+            conn.execute(
+                "ALTER TABLE sessions ADD COLUMN user_id TEXT NOT NULL DEFAULT 'local-default-user'"
+            )
+
     def _init_schema(self) -> None:
         with self._connect() as conn:
             conn.execute(
@@ -122,6 +175,7 @@ class SqliteFallbackRepository:
                 )
                 """
             )
+            self._migrate_legacy_tables(conn)
             conn.commit()
 
     def get_settings(self, user_id: str = "local-default-user") -> UserSettingsSchema:

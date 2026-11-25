@@ -15,8 +15,10 @@ cp .env.example .env
 ## Environment Variables
 
 - `HOST` / `PORT`: Bind host and port (default `127.0.0.1:8000`).
-- `OPENAI_API_KEY`: Backend-only OpenAI credential (never exposed to Electron renderer/preload). If omitted, the backend safely uses curated RAG fallback explanations.
-- `OPENAI_MODEL`: Target OpenAI chat model (default `gpt-4o-mini`).
+- `LLM_PROVIDER`: Preferred LLM provider (`auto`, `gemini`, `openai`, or `anthropic`, default `auto`).
+- `GEMINI_API_KEY` (or `GOOGLE_API_KEY`) / `GEMINI_MODEL` / `GEMINI_BASE_URL`: Backend-only Google Gemini credentials (default `gemini-3.5-flash`; also supports `gemini-3.8-flash`, `gemini-4-hydrogen`, `gemini-4-argon`).
+- `OPENAI_API_KEY` / `OPENAI_MODEL` / `OPENAI_BASE_URL`: Backend-only OpenAI credentials (default `gpt-4o-mini`).
+- `ANTHROPIC_API_KEY` / `ANTHROPIC_MODEL` / `ANTHROPIC_BASE_URL`: Backend-only Anthropic Claude credentials (default `claude-sonnet-4-20250514`). If no API key is set, the backend safely uses dynamic curated RAG fallback explanations.
 - `DATABASE_URL`: PostgreSQL SQLAlchemy URL (`postgresql+psycopg://...`) or SQLite URL (`sqlite:///./focustellisense_health.db`).
 - `CORS_ORIGINS`: Allowed Electron dev/renderer origins.
 - `FOCUS_BACKEND_TOKEN`: Optional shared client secret injected automatically when Electron spawns the local backend subprocess.

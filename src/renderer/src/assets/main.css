@@ -2033,14 +2033,187 @@ button:disabled {
   gap: 18px;
 }
 
+/* ── Header card ── */
+.health-chat-header-card {
+  padding-bottom: 14px;
+}
+
 .health-context-banner {
   display: flex;
   align-items: center;
   gap: 12px;
   flex-wrap: wrap;
-  margin: 14px 0;
+  margin: 14px 0 6px;
 }
 
+/* ── Main chat pane: flex column so feed scrolls and compose stays pinned ── */
+.health-chat-pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 420px;
+  max-height: 70vh;
+  padding: 0;
+  overflow: hidden;
+}
+
+/* Scrollable conversation feed */
+.chat-feed-scroll {
+  flex: 1;
+  overflow-y: auto;
+  padding: 20px 20px 12px;
+  scroll-behavior: smooth;
+}
+
+/* Empty state */
+.chat-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 40px 24px;
+  text-align: center;
+  color: var(--ink-soft);
+}
+
+.chat-empty-icon {
+  font-size: 36px;
+  line-height: 1;
+}
+
+.chat-empty-title {
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--ink);
+  margin: 0;
+}
+
+.chat-empty-sub {
+  font-size: 13px;
+  line-height: 1.6;
+  max-width: 380px;
+  margin: 0;
+}
+
+/* Meta footer (limitations / doctor questions) */
+.chat-meta-footer {
+  border-top: 1px solid var(--border);
+  padding: 14px 20px;
+}
+
+/* ── Compose area: pinned below feed ── */
+.chat-compose-area {
+  border-top: 1px solid var(--border);
+  padding: 12px 16px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  background: var(--surface);
+  border-radius: 0 0 14px 14px;
+}
+
+/* Suggestions row */
+.suggested-questions-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.suggested-label {
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--ink-soft);
+  white-space: nowrap;
+}
+
+/* Free-form chat input row */
+.chat-input-form {
+  display: flex;
+  gap: 8px;
+  align-items: flex-end;
+}
+
+.chat-textarea {
+  flex: 1;
+  min-width: 0;
+  padding: 11px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  line-height: 1.5;
+  resize: none;
+  transition: border-color 150ms ease, box-shadow 150ms ease;
+  overflow-y: auto;
+}
+
+.chat-textarea:focus {
+  outline: none;
+  border-color: var(--primary);
+  box-shadow: 0 0 0 3px rgba(30, 116, 179, 0.12);
+}
+
+.chat-textarea::placeholder {
+  color: var(--ink-soft);
+  font-size: 13px;
+}
+
+.chat-send-button {
+  flex-shrink: 0;
+  width: 44px;
+  height: 44px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: 12px;
+}
+
+/* Typing animation dots */
+.typing-dots {
+  display: inline-flex;
+  gap: 4px;
+  align-items: center;
+  padding: 4px 0;
+}
+
+.typing-dots span {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ink-soft);
+  animation: typingBounce 1.2s infinite ease-in-out;
+}
+
+.typing-dots span:nth-child(1) { animation-delay: 0s; }
+.typing-dots span:nth-child(2) { animation-delay: 0.2s; }
+.typing-dots span:nth-child(3) { animation-delay: 0.4s; }
+
+@keyframes typingBounce {
+  0%, 60%, 100% { transform: translateY(0); opacity: 0.5; }
+  30% { transform: translateY(-5px); opacity: 1; }
+}
+
+/* Send button spinner */
+.send-spinner {
+  width: 16px;
+  height: 16px;
+  border: 2px solid rgba(255, 255, 255, 0.4);
+  border-top-color: #fff;
+  border-radius: 50%;
+  animation: spinOnce 0.7s linear infinite;
+}
+
+@keyframes spinOnce {
+  to { transform: rotate(360deg); }
+}
+
+/* Keep old preset chip + answer feed styles */
 .preset-questions-grid {
   display: flex;
   flex-wrap: wrap;
@@ -2049,15 +2222,16 @@ button:disabled {
 }
 
 .preset-question-chip {
-  padding: 7px 12px;
+  padding: 6px 11px;
   border-radius: 999px;
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--ink);
-  font-size: 12.5px;
+  font-size: 12px;
   font-weight: 500;
   cursor: pointer;
   transition: all 150ms ease;
+  white-space: nowrap;
 }
 
 .preset-question-chip:hover:not(:disabled) {
@@ -2205,33 +2379,47 @@ button:disabled {
 .chat-thread-list {
   display: flex;
   flex-direction: column;
-  gap: 12px;
-  margin-top: 12px;
+  gap: 10px;
 }
 
+/* User bubbles: right-aligned with blue tint */
 .chat-bubble {
-  padding: 12px 14px;
-  border-radius: 12px;
+  max-width: 88%;
+  padding: 12px 15px;
+  border-radius: 14px;
   border: 1px solid var(--border);
+  word-break: break-word;
 }
 
 .chat-role-user {
-  background: rgba(30, 116, 179, 0.06);
-  border-color: rgba(30, 116, 179, 0.2);
+  align-self: flex-end;
+  background: rgba(30, 116, 179, 0.09);
+  border-color: rgba(30, 116, 179, 0.22);
+  border-bottom-right-radius: 4px;
 }
 
 .chat-role-assistant {
+  align-self: flex-start;
   background: var(--surface-subtle);
+  border-bottom-left-radius: 4px;
+}
+
+/* AI typing indicator bubble */
+.chat-typing-indicator {
+  align-self: flex-start;
+  background: var(--surface-subtle);
+  border-bottom-left-radius: 4px;
+  opacity: 0.85;
 }
 
 .chat-role-tag {
   display: block;
-  font-size: 11px;
+  font-size: 10.5px;
   font-weight: 700;
   text-transform: uppercase;
   letter-spacing: 0.05em;
   color: var(--ink-soft);
-  margin-bottom: 6px;
+  margin-bottom: 5px;
 }
 
 .history-sessions-list {

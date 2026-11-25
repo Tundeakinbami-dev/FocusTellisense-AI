@@ -8,10 +8,11 @@ _HEALTH_KNOWLEDGE_BASE: list[dict[str, object]] = [
         "title": "Target & Resting Heart Rates",
         "keywords": {"heart", "pulse", "bpm", "rate", "cardio", "beats", "change", "exercise", "stress", "compare"},
         "summary": (
-            "According to the American Heart Association (AHA) and NHS, a typical adult resting heart rate "
-            "usually falls between 60 and 100 beats per minute (bpm). Lower resting rates can be common in "
-            "well-conditioned individuals, while caffeine, hydration, stress, fever, posture, sleep, and "
-            "medications naturally shift heart rate throughout the day."
+            "Heart rate (pulse) is the number of times your heart beats per minute (bpm) as it pumps "
+            "oxygen-rich blood through your body. According to the American Heart Association (AHA) and NHS, "
+            "a typical adult resting heart rate usually falls between 60 and 100 beats per minute (bpm). "
+            "Lower resting rates can be common in well-conditioned individuals, while activity, caffeine, "
+            "hydration, stress, fever, posture, sleep, and medications naturally shift heart rate throughout the day."
         ),
         "source_note": "American Heart Association (AHA) & NHS Guidance · Non-diagnostic",
     },
@@ -20,9 +21,10 @@ _HEALTH_KNOWLEDGE_BASE: list[dict[str, object]] = [
         "title": "Adult Respiratory Rate Reference",
         "keywords": {"breath", "breathing", "respiratory", "respiration", "br/min", "inhale", "exhale", "change"},
         "summary": (
-            "WHO and NHS clinical reference materials describe normal adult resting respiratory rates "
-            "as typically 12 to 20 breaths per minute (br/min). Anxiety, exertion, posture shifts, talking, "
-            "or camera framing of the upper chest can cause temporary changes or optical tracking noise."
+            "Breathing rate (respiratory rate) is the number of breaths (inhalation and exhalation cycles) "
+            "you take per minute (br/min). WHO and NHS clinical reference materials describe normal adult "
+            "resting respiratory rates as typically 12 to 20 br/min. Anxiety, exertion, posture shifts, "
+            "talking, or camera framing of the upper chest can cause temporary changes or optical tracking noise."
         ),
         "source_note": "World Health Organization (WHO) & NHS Reference · Non-diagnostic",
     },
@@ -77,12 +79,13 @@ def retrieve_health_references(
         keywords = entry["keywords"]
         assert isinstance(keywords, set)
         overlap = len(tokens & keywords)
-        if entry["topic_id"] == "optical_rppg_limitations":
+        if entry["topic_id"] == "optical_rppg_limitations" and measurement_types:
             overlap += 1
         scored.append((overlap, entry))
 
     scored.sort(key=lambda pair: pair[0], reverse=True)
-    selected = [pair[1] for pair in scored[:limit]]
+    positive = [pair for pair in scored if pair[0] > 0]
+    selected = [pair[1] for pair in positive[:limit]]
 
     return [
         HealthReference(
