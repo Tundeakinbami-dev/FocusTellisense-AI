@@ -20,21 +20,29 @@ from app.schemas.health import (
     ExplainSessionResponse,
     HealthReference,
 )
-from app.schemas.measurements import MeasurementItem
+from app.schemas.measurements import MeasurementItem, SignalAnalyticsSummary
 from app.services.health_retrieval import retrieve_health_references
 from app.services.measurement_validator import (
     extract_calibrating_live_measurements,
     validate_measurement_summary,
 )
 
-_SYSTEM_SAFETY_PROMPT = """You are FocusTellisense Health AI, an interactive, non-diagnostic wellbeing explainer.
+_SYSTEM_SAFETY_PROMPT = """You are FocusTellisense Health AI, an interactive, non-diagnostic camera-based wellbeing explainer.
+FocusTellisense AI uses smartphone/webcam optical sensing exclusively across four categories:
+1. Cardiovascular Monitoring (heart rate in bpm)
+2. Respiratory Monitoring (breathing rate in br/min)
+3. Heart Rate Variability (HRV / RMSSD in ms from camera pulse intervals when reliable)
+4. Pulse Signal & Trend Analysis (derived non-diagnostic signal quality, stability, consistency, and trend indicators)
+
 Strict safety rules:
-1. NEVER provide a medical diagnosis, name a disease as confirmed, or claim readings prove someone is medically safe.
-2. NEVER prescribe or recommend medication dosages or treatments.
-3. Explain measurement uncertainty, confidence percentages, and camera rPPG limitations clearly.
-4. Distinguish clearly between verified readings (valid), preliminary low-confidence readings (calibrating), and uncaptured signals (unavailable).
-5. Answer ONLY what the user actually asked in natural conversation without repeating static templates across turns. If the user asks a general conceptual or educational health question (e.g., "What is heart rate?" or "What is HRV?") without asking about their personal readings or session, answer that question directly and do NOT bring up recorded measurements, confidence percentages, or check-up checklists. Only analyze captured measurements when they are provided for a personal/session question.
-6. Never invent missing measurements. Only reference exact values provided in the prompt.
+1. NEVER provide a medical diagnosis, name a disease as confirmed, claim readings prove someone is medically safe, or claim HRV independently proves stress or illness.
+2. NEVER prescribe or recommend medication dosages or treatments, and NEVER claim camera measurements replace clinical monitoring equipment.
+3. Explain measurement uncertainty, confidence percentages, signal-quality limitations, and optical rPPG limitations clearly. Never interpret poor-quality ('calibrating' or 'insufficient') readings as reliable.
+4. Distinguish clearly between verified readings (valid), preliminary low-confidence readings (calibrating), derived non-diagnostic pulse analytics, and uncaptured metrics (unavailable). Treat unavailable metrics strictly as unavailable — NEVER treat missing measurements as zero.
+5. An ordinary smartphone/webcam camera CANNOT measure electrodermal activity (EDA), blood pressure, body temperature, blood glucose, or SpO2 (unless specialized validated SDK/hardware support exists). Never invent, estimate, or simulate these or any missing measurements.
+6. Present general adult resting ranges (such as 60–100 bpm heart rate or 12–20 br/min breathing rate) solely as broad educational context, NEVER as definitive personal health thresholds.
+7. For potentially urgent symptoms, advise seeking immediate emergency medical care rather than relying on AI interpretation.
+8. Answer ONLY what the user actually asked in natural conversation without repeating static templates across turns. If the user asks a general conceptual or educational health question without asking about their personal readings or session, answer that question directly and do NOT bring up recorded measurements, confidence percentages, or check-up checklists. Only analyze captured measurements when provided for a personal/session question.
 Respond strictly as valid JSON matching the requested keys."""
 
 _LOCALIZED_EXPLANATION_INTROS: dict[str, str] = {
@@ -52,10 +60,32 @@ def _format_measurements_for_prompt(items: list[MeasurementItem]) -> str:
     lines = []
     for item in items:
         qual = f"{round(item.signal_quality)}% confidence" if item.signal_quality is not None else "confidence n/a"
-        lines.append(
-            f"- {item.measurement_type}: {item.value} {item.unit} (validity={item.validity}, {qual}, captured_at={item.captured_at})"
-        )
+        val_text = f"{item.value} {item.unit}" if item.value is not None else "unavailable (NOT zero)"
+        extra_bits = [f"validity={item.validity}", qual, f"source={item.source}", f"captured_at={item.captured_at}"]
+        if item.derivation_method:
+            extra_bits.append(f"derivation={item.derivation_method}")
+        if item.window_seconds is not None:
+            extra_bits.append(f"window={item.window_seconds}s")
+        lines.append(f"- {item.measurement_type}: {val_text} ({', '.join(extra_bits)})")
     return "\n".join(lines)
+
+
+def _format_signal_analytics_for_prompt(analytics: SignalAnalyticsSummary | None) -> str:
+    if analytics is None or analytics.analytical_status == "unavailable":
+        return "Category 4 Pulse Signal & Trend Analysis: Unavailable (insufficient optical trace)."
+    parts = [
+        f"status={analytics.analytical_status}",
+        f"pulse_signal_quality={analytics.pulse_signal_quality if analytics.pulse_signal_quality is not None else 'unavailable'}%",
+        f"signal_stability={analytics.signal_stability if analytics.signal_stability is not None else 'unavailable'}%",
+        f"measurement_consistency={analytics.measurement_consistency if analytics.measurement_consistency is not None else 'unavailable'}%",
+        f"heart_rate_trend={analytics.heart_rate_trend}",
+        f"hrv_trend={analytics.hrv_trend}",
+        f"hrv_derivation={analytics.hrv_derivation_method}",
+    ]
+    if analytics.sampling_rate_hz is not None:
+        parts.append(f"sampling_rate={analytics.sampling_rate_hz} Hz")
+    notes_text = f" | Notes: {'; '.join(analytics.notes)}" if analytics.notes else ""
+    return f"Derived non-diagnostic analytics ({', '.join(parts)}){notes_text}"
 
 
 def _extract_json_object(raw_content: str) -> dict[str, object] | None:
@@ -372,6 +402,9 @@ def _build_local_session_explanation(
     changes_note: str | None,
     references: list[HealthReference],
     language: str,
+    signal_analytics: SignalAnalyticsSummary | None = None,
+    unavailable_types: list[str] | None = None,
+    history_context: str | None = None,
 ) -> dict[str, object]:
     by_type = {item.measurement_type: item for item in valid_items}
     parts: list[str] = []
@@ -382,52 +415,83 @@ def _build_local_session_explanation(
     if "heart_rate" in by_type:
         hr = by_type["heart_rate"]
         parts.append(
-            f"Your recorded pulse rate was {hr.value} bpm ({round(hr.signal_quality or 0)}% confidence), "
-            "reflecting estimated heartbeats per minute (AHA/NHS typical resting adult range: 60–100 bpm)."
+            f"Cardiovascular monitoring recorded a pulse rate of {hr.value} bpm ({round(hr.signal_quality or 0)}% confidence; "
+            "general adult resting reference: 60–100 bpm, not a personal threshold)."
         )
     if "breathing_rate" in by_type:
         br = by_type["breathing_rate"]
         parts.append(
-            f"Your breathing rate measured {br.value} br/min ({round(br.signal_quality or 0)}% confidence), "
-            "indicating breaths per minute (WHO/NHS typical resting adult range: 12–20 br/min)."
+            f"Respiratory monitoring recorded a breathing rate of {br.value} br/min ({round(br.signal_quality or 0)}% confidence; "
+            "general adult resting reference: 12–20 br/min, not a personal threshold)."
         )
     if "hrv_rmssd" in by_type:
         hrv = by_type["hrv_rmssd"]
+        method_note = (
+            "pulse-wave beat-to-beat intervals"
+            if hrv.derivation_method == "pulse_wave_ibi"
+            else "SmartSpectra native HRV"
+        )
         parts.append(
-            f"Your HRV (RMSSD) was {hrv.value} ms ({round(hrv.signal_quality or 0)}% confidence), "
-            "capturing short-window beat-to-beat timing variability."
+            f"HRV monitoring recorded RMSSD of {hrv.value} ms ({round(hrv.signal_quality or 0)}% confidence via {method_note}), "
+            "reflecting short-window autonomic beat-to-beat timing variability."
+        )
+    if unavailable_types:
+        missing = ", ".join(t.replace("_", " ").upper() for t in unavailable_types)
+        parts.append(
+            f"Unavailable signals ({missing}): not captured with sufficient optical reliability in this window (unavailable is not zero)."
+        )
+    if signal_analytics and signal_analytics.analytical_status != "unavailable":
+        qual_txt = (
+            f"{signal_analytics.pulse_signal_quality}%"
+            if signal_analytics.pulse_signal_quality is not None
+            else "n/a"
+        )
+        stab_txt = (
+            f"{signal_analytics.signal_stability}%"
+            if signal_analytics.signal_stability is not None
+            else "n/a"
+        )
+        parts.append(
+            f"Pulse Signal & Trend Analysis (derived technical indicator, non-diagnostic): signal quality {qual_txt}, "
+            f"stability {stab_txt}, HR trend {signal_analytics.heart_rate_trend}, HRV trend {signal_analytics.hrv_trend}."
         )
 
     what_rep = " ".join(parts) if parts else "Valid physiological measurements were recorded."
 
     if "heart_rate" in by_type and "hrv_rmssd" in by_type:
         how_rel = (
-            "Heart rate tracks your overall beats per minute, while HRV (RMSSD) reflects subtle "
-            "millisecond variations between heartbeats. Together with breathing rate, they shift "
-            "with relaxation, posture, breathing cadence, rest, and everyday stress."
+            "Heart rate tracks beats per minute, while HRV (RMSSD) captures millisecond variation between consecutive heartbeats. "
+            "Together with breathing rate, they shift dynamically with rest, posture, breathing cadence, hydration, and exertion; "
+            "HRV alone never proves stress or illness."
         )
     else:
         how_rel = (
             "Pulse, breathing rate, and HRV interact closely through the autonomic nervous system, "
-            "shifting naturally with rest, activity, hydration, and daily stress."
+            "shifting naturally with rest, activity, posture, and daily demands."
         )
 
-    session_changes = (
-        changes_note
-        if changes_note
-        else "Summary values reflect stabilised end-of-session measurements; review the live graph for intra-session changes."
-    )
+    change_parts: list[str] = []
+    if changes_note:
+        change_parts.append(changes_note)
+    else:
+        change_parts.append(
+            "Summary values reflect stabilised end-of-session measurements; review the live category trend charts for intra-session changes."
+        )
+    if history_context:
+        change_parts.append(history_context)
+    session_changes = " ".join(change_parts)
 
     limitation_base = (
-        "These estimates come from camera-based optical sensing (rPPG), which is sensitive to lighting, "
-        "motion, and short capture windows, and cannot replace clinical ECG or medical instruments."
+        "These estimates come from camera-based optical sensing (rPPG), which depends on lighting, "
+        "minimal motion, and valid optical pulse cadence; they cannot measure EDA, blood pressure, temperature, glucose, or SpO2, "
+        "and cannot replace clinical equipment or medical diagnosis."
     )
     limitation_text = (
         f"{limitation_base} Session notes: {'; '.join(quality_notes)}" if quality_notes else limitation_base
     )
 
     questions = [
-        "How do these resting pulse and breathing measurements fit within my personal baseline?",
+        "How do these resting pulse, breathing, and HRV measurements fit within my personal baseline?",
         "Could recent sleep, hydration, stress, or medications explain day-to-day shifts in these figures?",
         "Which validated clinical measurements would you recommend if I want a medical assessment?",
     ]
@@ -443,7 +507,9 @@ def _build_local_session_explanation(
 
 
 async def generate_session_explanation(
-    request: ExplainSessionRequest, settings: Settings | None = None
+    request: ExplainSessionRequest,
+    settings: Settings | None = None,
+    history_context: str | None = None,
 ) -> ExplainSessionResponse:
     cfg = settings or get_settings()
     lang = normalize_language(request.preferred_language)
@@ -451,18 +517,30 @@ async def generate_session_explanation(
     if not validation.eligible_for_explanation:
         raise ValueError("; ".join(validation.rejected_reasons))
 
+    unavailable_types = [
+        m.measurement_type
+        for m in request.session_summary.measurements
+        if m.validity == "unavailable" or m.value is None
+    ]
+    signal_analytics = request.session_summary.signal_analytics
     mtypes = [item.measurement_type for item in validation.valid_measurements]
-    references = retrieve_health_references("session physiological summary", mtypes, limit=3)
+    references = retrieve_health_references("session physiological summary hrv signal quality", mtypes, limit=3)
     ref_context = "\n".join(f"- [{r.source_note}] {r.title}: {r.summary}" for r in references)
 
+    missing_note = ", ".join(unavailable_types) if unavailable_types else "None"
     prompt = (
         f"Target output language: {lang}. Explain this completed FocusTellisense monitoring session "
-        "in clear, friendly language translated naturally into the requested language.\n"
-        f"Valid measurements:\n{_format_measurements_for_prompt(validation.valid_measurements)}\n\n"
-        f"Session duration: {request.session_summary.duration_seconds}s\n"
+        "across all four camera-only monitoring categories in clear, friendly language translated naturally into the requested language.\n"
+        f"Verified live measurements (Categories 1–3):\n{_format_measurements_for_prompt(validation.valid_measurements)}\n\n"
+        f"Unavailable / uncaptured signals (treat as unavailable, NEVER zero): {missing_note}\n"
+        f"Category 4 ({_format_signal_analytics_for_prompt(signal_analytics)})\n\n"
+        f"Session duration: {request.session_summary.duration_seconds}s (source={request.session_summary.source})\n"
         f"Quality notes: {'; '.join(validation.quality_notes) or 'None'}\n"
-        f"Session change summary: {request.session_changes_summary or 'Not specified'}\n\n"
+        f"Session change summary: {request.session_changes_summary or 'Not specified'}\n"
+        f"Authorized historical baseline context: {history_context or 'Measurement history disabled or unavailable.'}\n\n"
         f"Retrieved clinical references:\n{ref_context}\n\n"
+        "Strict rules: distinguish raw physiological metrics from derived non-diagnostic signal analytics; do not treat unavailable metrics as zero; "
+        "do not claim HRV proves stress or illness; do not treat general ranges as definitive personal thresholds; state camera rPPG limitations clearly.\n"
         "Return JSON with string keys: what_measurements_represent, how_they_relate, "
         "session_changes_note, quality_limitations, and array key: questions_for_doctor (3 strings)."
     )
@@ -474,6 +552,9 @@ async def generate_session_explanation(
         request.session_changes_summary,
         references,
         lang,
+        signal_analytics=signal_analytics,
+        unavailable_types=unavailable_types,
+        history_context=history_context,
     )
 
     source_data = llm_data or fallback
@@ -633,37 +714,44 @@ def _assess_metric_status(item: MeasurementItem) -> tuple[str, str]:
         if val < 60.0:
             return (
                 "below_typical",
-                f"Pulse rate is {val:.1f} bpm ({conf_note}), slightly below the typical adult resting range (60–100 bpm), which can happen in well-conditioned individuals at rest or from brief optical underestimation.",
+                f"Pulse rate is {val:.1f} bpm ({conf_note}), slightly below general adult resting reference bounds (60–100 bpm; not a personal diagnostic threshold), which can happen in well-conditioned individuals at rest or from brief optical underestimation.",
             )
         if val <= 100.0:
             return (
                 "within_typical",
-                f"Pulse rate is {val:.1f} bpm ({conf_note}), which sits comfortably within the typical adult resting range (60–100 bpm).",
+                f"Pulse rate is {val:.1f} bpm ({conf_note}), which sits comfortably within general adult resting reference bounds (60–100 bpm; not a personal diagnostic threshold).",
             )
         return (
             "above_typical",
-            f"Pulse rate is {val:.1f} bpm ({conf_note}), above the typical adult resting range (60–100 bpm), which can reflect recent movement, stress, caffeine, heat, illness, or optical noise.",
+            f"Pulse rate is {val:.1f} bpm ({conf_note}), above general adult resting reference bounds (60–100 bpm; not a personal diagnostic threshold), which can reflect recent movement, stress, caffeine, heat, illness, or optical noise.",
         )
 
     if item.measurement_type == "breathing_rate":
         if val < 12.0:
             return (
                 "below_typical",
-                f"Breathing rate is {val:.1f} br/min ({conf_note}), slightly below typical adult resting breathing (12–20 br/min), seen during slow relaxation or chest-motion tracking lag.",
+                f"Breathing rate is {val:.1f} br/min ({conf_note}), slightly below general adult resting reference bounds (12–20 br/min; not a personal diagnostic threshold), seen during slow relaxation or chest-motion tracking lag.",
             )
         if val <= 20.0:
             return (
                 "within_typical",
-                f"Breathing rate is {val:.1f} br/min ({conf_note}), inside the typical adult resting range (12–20 br/min).",
+                f"Breathing rate is {val:.1f} br/min ({conf_note}), inside general adult resting reference bounds (12–20 br/min; not a personal diagnostic threshold).",
             )
         return (
             "above_typical",
-            f"Breathing rate is {val:.1f} br/min ({conf_note}), which is elevated above the typical adult resting range (12–20 br/min). This can happen from recent activity, talking, anxiety, shortness of breath, fever, or optical motion sensitivity when confidence is low.",
+            f"Breathing rate is {val:.1f} br/min ({conf_note}), which is elevated above general adult resting reference bounds (12–20 br/min; not a personal diagnostic threshold). This can happen from recent activity, talking, anxiety, shortness of breath, fever, or optical motion sensitivity when confidence is low.",
         )
 
+    method_txt = (
+        " via pulse-wave beat-to-beat intervals"
+        if item.derivation_method == "pulse_wave_ibi"
+        else " via SmartSpectra native HRV"
+        if item.derivation_method == "smartspectra_native"
+        else ""
+    )
     return (
         "captured",
-        f"HRV (RMSSD) is {val:.1f} ms ({conf_note}), reflecting short-window beat-to-beat autonomic timing variability.",
+        f"HRV (RMSSD) is {val:.1f} ms ({conf_note}{method_txt}), reflecting short-window beat-to-beat autonomic timing variability (HRV alone never proves stress or illness).",
     )
 
 
@@ -678,6 +766,7 @@ _PERSONAL_QUERY_RE = re.compile(
 _MEASUREMENT_DEICTIC_RE = re.compile(
     r"\b(these|those|this\s+(?:reading|measurement|result|number|value|session)|"
     r"that\s+(?:reading|measurement|result|number|value|session)|not\s+captured|"
+    r"signal\s+quality|pulse\s+signal|signal\s+stability|hrv\s+trend|"
     r"why\s+(?:was|is)\s+(?:hrv|it)\s+(?:missing|unavailable|low|high))\b",
     re.IGNORECASE,
 )
@@ -688,6 +777,12 @@ _FOLLOWUP_IMPLICATION_RE = re.compile(
 )
 _GREETING_RE = re.compile(
     r"^\s*(?:hi|hello|hey|good\s+(?:morning|afternoon|evening)|how\s+are\s+you|thanks|thank\s+you)[\s!?.]*$",
+    re.IGNORECASE,
+)
+_UNSUPPORTED_CAMERA_METRICS_RE = re.compile(
+    r"\b(?:eda|electrodermal|skin\s+conductance|galvanic|blood\s+pressure|"
+    r"body\s+temperature|temperature|blood\s+glucose|blood\s+sugar|glucose|"
+    r"spo2|oxygen\s+saturation|pulse\s+ox\w*|not\s+measure|cannot\s+measure)\b",
     re.IGNORECASE,
 )
 
@@ -721,26 +816,33 @@ def _build_general_fallback_answer(
 
     if _GREETING_RE.match(question):
         parts.append(
-            "Hello! I'm FocusTellisense Health AI. You can ask me general questions about heart rate, "
-            "breathing rate, HRV, stress, sleep, or ask me to explain your recorded monitoring session."
+            "Hello! I'm FocusTellisense Health AI. You can ask me general questions about cardiovascular "
+            "heart rate, respiratory breathing rate, HRV (RMSSD), pulse signal quality analytics, "
+            "camera sensing boundaries, or ask me to explain your consented monitoring session."
         )
     else:
+        if _UNSUPPORTED_CAMERA_METRICS_RE.search(question):
+            parts.append(
+                "An ordinary smartphone or webcam camera cannot measure electrodermal activity (EDA, which "
+                "requires electrical skin conductance sensors), blood pressure, body temperature, blood glucose, "
+                "or SpO2 (without validated dedicated hardware). Those metrics remain unavailable rather than zero or guessed."
+            )
         relevant_refs = [r for r in references if r.topic_id != "optical_rppg_limitations"] or references
         if relevant_refs:
             parts.append(" ".join(f"{r.summary} ({r.source_note})." for r in relevant_refs[:2]))
-        else:
+        elif not parts:
             parts.append(
-                "I can explain physiological topics such as heart rate, respiratory rate, heart rate "
-                "variability (HRV), optical rPPG sensing, or review a consented monitoring session."
+                "I can explain FocusTellisense AI's four camera-only monitoring categories—Cardiovascular Monitoring, "
+                "Respiratory Monitoring, HRV (RMSSD), and Pulse Signal & Trend Analysis—or review a consented session."
             )
 
     limitations = (
         "This general educational information is for wellness awareness only and does not diagnose "
-        "medical conditions or replace personalized advice from a healthcare professional."
+        "medical conditions or replace professional clinical evaluation."
     )
     questions = [
-        "How do these typical physiological ranges apply to my age and fitness level?",
-        "Which lifestyle or medication factors can influence these numbers for me?",
+        "How do these general reference bounds apply to my individual health history?",
+        "Which validated clinical measurements would a clinician use if I need an assessment?",
     ]
     if _GREETING_RE.match(question):
         questions = []
@@ -759,6 +861,7 @@ def _build_dynamic_chat_answer(
     urgent_warning: str | None = None,
     is_personal_query: bool = True,
     prior_used_measurements: bool = False,
+    signal_analytics: SignalAnalyticsSummary | None = None,
 ) -> tuple[str, str, list[str]]:
     if not is_personal_query:
         return _build_general_fallback_answer(
@@ -773,6 +876,13 @@ def _build_dynamic_chat_answer(
     parts: list[str] = []
     if urgent_warning:
         parts.append(urgent_warning)
+
+    if _UNSUPPORTED_CAMERA_METRICS_RE.search(question):
+        parts.append(
+            "An ordinary smartphone or webcam camera cannot measure electrodermal activity (EDA), blood pressure, "
+            "body temperature, blood glucose, or SpO2 (without validated dedicated hardware). FocusTellisense AI "
+            "keeps unsupported metrics unavailable and never estimates or replaces them with zero."
+        )
 
     intro = _LOCALIZED_EXPLANATION_INTROS.get(language)
     if intro and not urgent_warning and needs_opening_summary:
@@ -793,7 +903,11 @@ def _build_dynamic_chat_answer(
 
         asks_implication = any(
             k in q_lower
-            for k in ("implication", "effect", "mean", "why", "cause", "impact", "affect", "explain")
+            for k in ("implication", "effect", "mean", "why", "cause", "impact", "affect", "explain", "relate")
+        )
+        asks_analytics = any(
+            k in q_lower
+            for k in ("quality", "stability", "consistency", "trend", "waveform", "signal", "category")
         )
         asks_action_or_checkup = any(
             k in q_lower
@@ -821,44 +935,53 @@ def _build_dynamic_chat_answer(
             assessments = " ".join(desc for _, desc in statuses)
             parts.append(assessments)
 
-        if unavailable_types and (needs_opening_summary or "hrv" in q_lower or "missing" in q_lower or "not captured" in q_lower):
+        if unavailable_types and (needs_opening_summary or "hrv" in q_lower or "missing" in q_lower or "not captured" in q_lower or "unavailable" in q_lower):
             missing_names = ", ".join(t.replace("_", " ").upper() for t in unavailable_types)
             parts.append(
-                f"Note that {missing_names} was not captured in this window—optical HRV/RMSSD requires "
-                "a longer stretch of clean, low-motion frames than pulse or breathing rate."
+                f"Note that {missing_names} remained unavailable (not zero) in this window—optical HRV/RMSSD requires "
+                "at least 15s of clean (>= 20 Hz, confidence >= 40%) beat-to-beat intervals or a 60s native window and is never fabricated from average BPM."
+            )
+
+        if signal_analytics and signal_analytics.analytical_status != "unavailable" and (asks_analytics or needs_opening_summary):
+            qual_txt = f"{signal_analytics.pulse_signal_quality}%" if signal_analytics.pulse_signal_quality is not None else "unavailable"
+            stab_txt = f"{signal_analytics.signal_stability}%" if signal_analytics.signal_stability is not None else "unavailable"
+            cons_txt = f"{signal_analytics.measurement_consistency}%" if signal_analytics.measurement_consistency is not None else "calibrating"
+            parts.append(
+                f"Pulse Signal & Trend Analysis (derived technical signal metrics, non-diagnostic): pulse quality {qual_txt}, "
+                f"signal stability {stab_txt}, consistency {cons_txt}, heart-rate trend '{signal_analytics.heart_rate_trend}', "
+                f"HRV trend '{signal_analytics.hrv_trend}'."
             )
 
         if asks_implication and prior_used_measurements:
             parts.append(
-                "Physiological implications: Heart rate and breathing rate shift together via your autonomic "
-                "nervous system—stress, recent walking/exercise, caffeine, dehydration, fever, or posture "
-                "all raise them temporarily. Because camera rPPG estimates signals visually, low-confidence "
-                "(calibrating) values can also jump when lighting is dim or your head/chest moves."
+                "Physiological implications: Heart rate, breathing rate, and HRV interact via your autonomic "
+                "nervous system—stress, recent walking/exercise, caffeine, hydration, posture, or sleep "
+                "all shift them naturally, and HRV alone does not prove stress or illness. Low-confidence "
+                "(calibrating) values can also shift if lighting is dim or your head/chest moves."
             )
 
         if asks_action_or_checkup or needs_opening_summary or first_personal_turn:
             if has_elevated_or_low or has_calibrating:
                 parts.append(
                     "Recommended next steps & check-up guidance: "
-                    "(1) Rest quietly seated for 3–5 minutes in bright, even front lighting and take one fresh 45-second scan (or verify with a smartwatch/pulse oximeter) because calibrating or outside-range readings should be confirmed before acting on them. "
-                    "(2) Schedule a routine check-up with a clinician if your resting pulse remains consistently outside 60–100 bpm or your resting breathing stays above 20 br/min across multiple calm measurements. "
+                    "(1) Rest quietly seated for 3–5 minutes in bright, even front lighting and take one fresh calm scan (or verify with a clinical instrument) because calibrating or atypical readings should be confirmed before relying on them. "
+                    "(2) Schedule a routine check-up with a clinician if resting readings remain atypical for you across multiple calm sessions. "
                     "(3) Seek urgent medical care right away if you feel chest pain, shortness of breath at rest, dizziness, or fainting."
                 )
             else:
                 parts.append(
-                    "Is this okay / next steps: Your captured numbers sit within typical adult resting bounds, "
-                    "which is reassuring as an informational snapshot—though optical sensing cannot confirm medical "
-                    "health on its own. Continue periodic calm check-ins, and consult a healthcare professional if "
-                    "you ever notice persistent symptoms or repeated abnormal readings."
+                    "Is this okay / next steps: Your captured numbers fall within general adult resting reference bounds, "
+                    "which is an encouraging informational snapshot—though camera readings never replace clinical equipment or medical diagnosis. "
+                    "Consult a healthcare professional if you ever experience symptoms or repeated concerning changes."
                 )
 
-    if history_context and ("compare" in q_lower or "previous" in q_lower or "history" in q_lower):
+    if history_context and ("compare" in q_lower or "previous" in q_lower or "history" in q_lower or "trend" in q_lower or "baseline" in q_lower):
         parts.append(history_context)
     elif "compare" in q_lower or "previous" in q_lower or "history" in q_lower:
         if not history_context:
             parts.append(
                 "Historical session comparison is unavailable because opt-in measurement history is disabled "
-                "or fewer than 3 valid saved sessions exist."
+                "or no valid saved sessions exist."
             )
 
     if not captured_items or needs_opening_summary:
@@ -871,25 +994,24 @@ def _build_dynamic_chat_answer(
     if has_calibrating:
         limitations = (
             "One or more readings had low 'calibrating' confidence, meaning head motion, lighting, or a short "
-            "window lowered signal certainty. Treat them as preliminary visual estimates until confirmed with "
-            "a higher-confidence retake or a clinical device."
+            "window lowered optical certainty. Do not treat poor-quality readings as reliable; retake under steady lighting or use clinical equipment."
         )
     else:
         limitations = (
-            "Camera-based optical readings provide informational estimates only and depend on good "
-            "lighting and minimal movement. They cannot diagnose conditions or substitute for clinical tests."
+            "Camera-based optical readings across all four categories provide non-diagnostic informational context only "
+            "and cannot replace clinical ECG or medical instruments."
         )
 
     questions = (
         [
-            "Should I repeat these readings at rest or check them with a clinical pulse oximeter before booking a visit?",
-            "Could stress, recent activity, illness, or caffeine explain an elevated resting breathing or pulse reading?",
+            "Should I repeat these readings at rest or verify them with a clinical device before booking a visit?",
+            "Could stress, recent activity, sleep, hydration, or caffeine explain an altered resting measurement?",
             "What symptoms alongside these readings should prompt a timely medical evaluation?",
         ]
         if (has_elevated_or_low or has_calibrating)
         else [
             "What resting ranges are typical for my age, fitness level, and medications?",
-            "How can I track changes across multiple calm sessions over the week?",
+            "How can I interpret multi-session trends safely without self-diagnosing?",
             "Which validated clinical measurements would you recommend during my next routine check-up?",
         ]
     )
@@ -911,6 +1033,7 @@ async def generate_chat_reply(
     usable_measurements: list[MeasurementItem] = []
     calibrating_measurements: list[MeasurementItem] = []
     unavailable_types: list[str] = []
+    signal_analytics: SignalAnalyticsSummary | None = None
 
     if request.ai_sharing_consented and request.session_summary is not None:
         validation = validate_measurement_summary(request.session_summary)
@@ -922,6 +1045,7 @@ async def generate_chat_reply(
             for m in request.session_summary.measurements
             if m.validity == "unavailable" or m.value is None
         ]
+        signal_analytics = request.session_summary.signal_analytics
 
     all_captured = [*usable_measurements, *calibrating_measurements]
     is_personal_query = _is_personal_session_question(
@@ -940,18 +1064,21 @@ async def generate_chat_reply(
 
     if is_personal_query:
         missing_note = ", ".join(unavailable_types) if unavailable_types else "None"
+        analytics_prompt = _format_signal_analytics_for_prompt(signal_analytics)
         current_user_prompt = (
             f"Target language: {lang}\n"
             f"User question: {request.message}\n\n"
-            f"Verified live measurements:\n{_format_measurements_for_prompt(usable_measurements)}\n\n"
-            f"Preliminary calibrating live measurements (low confidence — state caveat clearly):\n"
+            f"Verified live measurements (Categories 1–3):\n{_format_measurements_for_prompt(usable_measurements)}\n\n"
+            f"Preliminary calibrating live measurements (poor/low optical quality — NEVER interpret as reliable):\n"
             f"{_format_measurements_for_prompt(calibrating_measurements)}\n\n"
-            f"Uncaptured/unavailable signals: {missing_note}\n"
-            f"Authorized historical summary: {history_context or 'Measurement history disabled or unavailable.'}\n\n"
+            f"Category 4 ({analytics_prompt})\n"
+            f"Unavailable/uncaptured signals (treat strictly as unavailable, NEVER zero): {missing_note}\n"
+            f"Authorized historical baseline & trends: {history_context or 'Measurement history disabled or unavailable.'}\n\n"
             f"Retrieved clinical references:\n{ref_context}\n\n"
             "Respond directly to the user's question in natural conversational prose (never repeat canned boilerplate). "
-            "Explain what the captured numbers indicate relative to typical adult resting ranges, any low-confidence caveats, "
-            "practical implications/causes, and clear next steps (retake conditions vs routine check-up vs urgent warning signs). "
+            "Distinguish raw physiological metrics from derived non-diagnostic pulse signal analytics, never claim HRV proves stress or illness, "
+            "never treat general reference bounds as personal diagnostic thresholds, never invent unsupported camera metrics (EDA, blood pressure, "
+            "body temperature, blood glucose, SpO2), and explain retake conditions vs routine check-up vs urgent warning signs when helpful. "
             "Return JSON with string keys: answer, limitations, and array key: questions_for_doctor (2-3 strings)."
         )
     else:
@@ -961,6 +1088,7 @@ async def generate_chat_reply(
             f"Retrieved clinical references:\n{ref_context}\n\n"
             "This is a general health / educational question (NOT a request to review recorded session measurements). "
             "Answer ONLY what the user actually asked in clear, natural, helpful conversational prose. "
+            "Explain camera sensing limits honestly if asked about EDA, blood pressure, temperature, glucose, or SpO2 (all unavailable on smartphone camera). "
             "Do NOT recite or pivot to personal session measurements, confidence scores, or retake checklists. "
             "Return JSON with string keys: answer, limitations (brief non-diagnostic educational note), "
             "and array key: questions_for_doctor (1-3 concise topic-relevant questions, or [] for simple greetings)."
@@ -981,6 +1109,7 @@ async def generate_chat_reply(
         urgent_warning=urgent_warning,
         is_personal_query=is_personal_query,
         prior_used_measurements=any(bool(m.used_measurements) for m in prior_messages),
+        signal_analytics=signal_analytics,
     )
 
     if llm_data:

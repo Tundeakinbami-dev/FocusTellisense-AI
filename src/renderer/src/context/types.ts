@@ -1,4 +1,10 @@
-import { MeasurementSource, MeasurementValidity, SessionSummary } from '../types/session'
+import {
+  HrvDerivationMethod,
+  MeasurementSource,
+  MeasurementValidity,
+  PulseSignalAnalytics,
+  SessionSummary
+} from '../types/session'
 
 export interface Reading {
   value: number | null
@@ -7,6 +13,12 @@ export interface Reading {
   timestamp?: number | null
   validity?: MeasurementValidity
   source?: MeasurementSource
+  derivationMethod?: HrvDerivationMethod
+  windowSeconds?: number | null
+  validIntervals?: number | null
+  sdnn?: number | null
+  meanNn?: number | null
+  baevsky?: number | null
 }
 
 export interface SignalReadings {
@@ -21,6 +33,13 @@ export interface SignalHistory {
   hrv: number[]
 }
 
+export interface HistoricalBaseline {
+  heart_rate?: number
+  breathing_rate?: number
+  hrv_rmssd?: number
+  session_count?: number
+}
+
 export interface MonitoringContextType {
   status: string
   isStarting: boolean
@@ -28,8 +47,11 @@ export interface MonitoringContextType {
   isSimulating: boolean
   error: string
   validationHint: string | null
+  validationCode: number | null
   readings: SignalReadings
   signalHistory: SignalHistory
+  pulseWaveform: number[]
+  pulseSignalAnalytics: PulseSignalAnalytics
   mediaStream: MediaStream | null
   cameraDevices: MediaDeviceInfo[]
   selectedCameraId: string

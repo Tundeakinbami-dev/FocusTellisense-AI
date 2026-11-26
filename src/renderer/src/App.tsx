@@ -15,8 +15,10 @@ import {
   ReminderStatus
 } from './types/settings'
 import { ExplainSessionResponse } from './types/health'
+import { HistoricalBaseline } from './context/types'
 import {
   explainCompletedSession,
+  fetchHealthInsights,
   hasLiveCapturedReadings,
   saveAuthorizedSession,
   syncBackendSettings
@@ -67,11 +69,38 @@ function AppContent(): React.JSX.Element {
   const [explanationLoading, setExplanationLoading] = useState<boolean>(false)
   const [explanationError, setExplanationError] = useState<string>('')
   const [lastAutoChattedSessionId, setLastAutoChattedSessionId] = useState<string | null>(null)
+  const [historicalBaseline, setHistoricalBaseline] = useState<HistoricalBaseline | null>(null)
   const lastExplainedSessionIdRef = useRef<string | null>(null)
   const lastSavedSessionIdRef = useRef<string | null>(null)
 
   const { isMonitoring, isSimulating, readings, mediaStream, latestSessionSummary } =
     useMonitoring()
+
+  const refreshHistoricalBaseline = useCallback(async (): Promise<void> => {
+    if (!consentPreferences.historyEnabled) {
+      setHistoricalBaseline(null)
+      return
+    }
+    try {
+      const insights = await fetchHealthInsights(consentPreferences.backendUrl)
+      if (insights.status === 'available') {
+        setHistoricalBaseline({
+          heart_rate: insights.averages.heart_rate,
+          breathing_rate: insights.averages.breathing_rate,
+          hrv_rmssd: insights.averages.hrv_rmssd,
+          session_count: insights.session_count
+        })
+      } else {
+        setHistoricalBaseline(null)
+      }
+    } catch {
+      // Backend may be offline; live monitoring remains uninterrupted
+    }
+  }, [consentPreferences.backendUrl, consentPreferences.historyEnabled])
+
+  useEffect(() => {
+    void Promise.resolve().then(() => refreshHistoricalBaseline())
+  }, [refreshHistoricalBaseline])
 
   const requestSessionExplanation = useCallback(async (): Promise<void> => {
     if (!latestSessionSummary) return
@@ -114,10 +143,17 @@ function AppContent(): React.JSX.Element {
       baseUrl: consentPreferences.backendUrl,
       historyEnabled: consentPreferences.historyEnabled,
       sessionSummary: latestSessionSummary
-    }).catch(() => {
-      // Backend may be offline; monitoring stays uninterrupted
     })
-  }, [consentPreferences.backendUrl, consentPreferences.historyEnabled, latestSessionSummary])
+      .then(() => refreshHistoricalBaseline())
+      .catch(() => {
+        // Backend may be offline; monitoring stays uninterrupted
+      })
+  }, [
+    consentPreferences.backendUrl,
+    consentPreferences.historyEnabled,
+    latestSessionSummary,
+    refreshHistoricalBaseline
+  ])
 
   // Trigger automatic post-session explanation only when explicitly consented and live measurements are valid
   useEffect(() => {
@@ -495,6 +531,12 @@ function AppContent(): React.JSX.Element {
                         {readings.breathingRate?.value != null
                           ? `${readings.breathingRate.value.toFixed(0)} br/min breathing`
                           : 'Acquiring breathing...'}
+                      </strong>{' '}
+                      ·{' '}
+                      <strong>
+                        {readings.hrv?.value != null
+                          ? `${readings.hrv.value.toFixed(0)} ms HRV`
+                          : 'Calibrating HRV...'}
                       </strong>
                     </p>
                     <span
@@ -523,7 +565,9 @@ function AppContent(): React.JSX.Element {
 
           {activePage === 'Signal Monitor' && (
             <>
-              <SignalMonitor />
+              <SignalMonitor
+                historicalBaseline={consentPreferences.historyEnabled ? historicalBaseline : null}
+              />
               <div style={{ marginTop: '18px' }}>
                 <SessionReview
                   sessionSummary={latestSessionSummary}

@@ -13,6 +13,19 @@ interface SessionReviewProps {
   onOpenHealthAssistant: () => void
 }
 
+function formatMetricLabel(type: string): string {
+  if (type === 'heart_rate') return 'Cardiovascular · Heart Rate'
+  if (type === 'breathing_rate') return 'Respiratory · Breathing Rate'
+  if (type === 'hrv_rmssd') return 'HRV · RMSSD'
+  return type.replace('_', ' ')
+}
+
+function formatCapturedAt(iso: string): string {
+  const date = new Date(iso)
+  if (Number.isNaN(date.getTime())) return ''
+  return date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' })
+}
+
 function SessionReview({
   sessionSummary,
   explanation,
@@ -28,8 +41,8 @@ function SessionReview({
       <article className="info-card signal-disclaimer">
         <span className="card-label">SESSION REVIEW &amp; EXPLANATION</span>
         <p>
-          Complete a live physiological monitoring session to review validated measurements and
-          request an optional AI explanation.
+          Complete a live physiological monitoring session to review validated measurements across
+          all four camera categories and request an optional AI explanation.
         </p>
       </article>
     )
@@ -39,6 +52,8 @@ function SessionReview({
     !sessionSummary.has_valid_measurements &&
     sessionSummary.source === 'smartspectra_live' &&
     sessionSummary.measurements.some((m) => m.value != null && m.validity === 'calibrating')
+
+  const analytics = sessionSummary.signal_analytics
 
   return (
     <article className="info-card session-review-card">
@@ -75,15 +90,50 @@ function SessionReview({
       <div className="session-metrics-chips">
         {sessionSummary.measurements.map((m) => (
           <div key={m.measurement_type} className={`metric-summary-chip validity-${m.validity}`}>
-            <span className="chip-type">{m.measurement_type.replace('_', ' ')}</span>
+            <span className="chip-type">{formatMetricLabel(m.measurement_type)}</span>
             <strong>{m.value != null ? `${m.value.toFixed(1)} ${m.unit}` : 'Unavailable'}</strong>
             <small>
               {m.validity}
               {m.signal_quality != null ? ` · ${Math.round(m.signal_quality)}%` : ''}
+              {m.derivation_method && m.derivation_method !== 'unavailable'
+                ? ` · ${m.derivation_method === 'pulse_wave_ibi' ? 'Pulse-wave IBI' : 'Native SDK'}`
+                : ''}
+              {formatCapturedAt(m.captured_at) ? ` · ${formatCapturedAt(m.captured_at)}` : ''}
             </small>
           </div>
         ))}
       </div>
+
+      {analytics && analytics.analytical_status !== 'unavailable' && (
+        <div className="session-analytics-summary">
+          <span className="card-label">
+            CATEGORY 4 · PULSE SIGNAL &amp; TREND ANALYSIS (DERIVED · NON-DIAGNOSTIC)
+          </span>
+          <div className="session-analytics-pills">
+            {analytics.pulse_signal_quality != null && (
+              <span>
+                Pulse Quality: <strong>{analytics.pulse_signal_quality}%</strong>
+              </span>
+            )}
+            {analytics.signal_stability != null && (
+              <span>
+                Stability: <strong>{analytics.signal_stability}%</strong>
+              </span>
+            )}
+            {analytics.measurement_consistency != null && (
+              <span>
+                Consistency: <strong>{analytics.measurement_consistency}%</strong>
+              </span>
+            )}
+            <span>
+              HR Trend: <strong>{analytics.heart_rate_trend}</strong>
+            </span>
+            <span>
+              HRV Trend: <strong>{analytics.hrv_trend}</strong>
+            </span>
+          </div>
+        </div>
+      )}
 
       {!sessionSummary.has_valid_measurements && (
         <div className="signal-validation-alert" role="status">

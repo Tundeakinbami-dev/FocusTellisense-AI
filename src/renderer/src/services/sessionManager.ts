@@ -4,6 +4,7 @@ import type {
   MeasurementType,
   MeasurementUnit,
   MeasurementValidity,
+  PulseSignalAnalytics,
   SessionSummary,
   ValidatedMeasurement
 } from '../types/session'
@@ -82,7 +83,16 @@ function buildValidatedMeasurement(
     signal_quality: reading?.confidence ?? null,
     stable: reading?.stable === true && validity === 'valid',
     validity,
-    source
+    source,
+    ...(measurementType === 'hrv_rmssd'
+      ? {
+          derivation_method:
+            validity === 'unavailable'
+              ? 'unavailable'
+              : (reading?.derivationMethod ?? 'smartspectra_native'),
+          window_seconds: reading?.windowSeconds ?? null
+        }
+      : {})
   }
 }
 
@@ -95,8 +105,9 @@ export function buildSessionSummary(params: {
   endedAtMs: number
   readings: SignalReadings
   source: MeasurementSource
+  signalAnalytics?: PulseSignalAnalytics | null
 }): SessionSummary {
-  const { sessionId, startedAtMs, endedAtMs, readings, source } = params
+  const { sessionId, startedAtMs, endedAtMs, readings, source, signalAnalytics } = params
   const durationSeconds = Math.max(0, Math.round((endedAtMs - startedAtMs) / 1000))
 
   const measurements: ValidatedMeasurement[] = [
@@ -146,6 +157,7 @@ export function buildSessionSummary(params: {
     source,
     measurements,
     has_valid_measurements: validMeasurements.length > 0 && source === 'smartspectra_live',
-    quality_notes: qualityNotes
+    quality_notes: qualityNotes,
+    signal_analytics: signalAnalytics ?? null
   }
 }

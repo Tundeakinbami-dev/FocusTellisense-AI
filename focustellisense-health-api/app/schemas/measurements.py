@@ -6,6 +6,9 @@ MeasurementType = Literal["heart_rate", "breathing_rate", "hrv_rmssd"]
 MeasurementUnit = Literal["bpm", "br/min", "ms"]
 MeasurementValidity = Literal["valid", "calibrating", "insufficient", "unavailable"]
 MeasurementSource = Literal["smartspectra_live", "development_simulation"]
+HrvDerivationMethod = Literal["smartspectra_native", "pulse_wave_ibi", "unavailable"]
+TrendDirection = Literal["rising", "steady", "easing", "insufficient", "unavailable"]
+AnalyticalStatus = Literal["ready", "calibrating", "unavailable"]
 
 
 class MeasurementItem(BaseModel):
@@ -18,6 +21,8 @@ class MeasurementItem(BaseModel):
     stable: bool = False
     validity: MeasurementValidity
     source: MeasurementSource
+    derivation_method: HrvDerivationMethod | None = None
+    window_seconds: float | None = Field(default=None, ge=0.0)
 
     @field_validator("captured_at")
     @classmethod
@@ -25,6 +30,20 @@ class MeasurementItem(BaseModel):
         normalized = raw.replace("Z", "+00:00")
         datetime.fromisoformat(normalized)
         return raw
+
+
+class SignalAnalyticsSummary(BaseModel):
+    pulse_signal_quality: float | None = Field(default=None, ge=0.0, le=100.0)
+    signal_stability: float | None = Field(default=None, ge=0.0, le=100.0)
+    measurement_consistency: float | None = Field(default=None, ge=0.0, le=100.0)
+    heart_rate_trend: TrendDirection = "unavailable"
+    hrv_trend: TrendDirection = "unavailable"
+    hrv_derivation_method: HrvDerivationMethod = "unavailable"
+    hrv_window_seconds: float | None = Field(default=None, ge=0.0)
+    hrv_valid_intervals: int | None = Field(default=None, ge=0)
+    sampling_rate_hz: float | None = Field(default=None, ge=0.0)
+    analytical_status: AnalyticalStatus = "unavailable"
+    notes: list[str] = Field(default_factory=list)
 
 
 class MeasurementSummary(BaseModel):
@@ -36,6 +55,7 @@ class MeasurementSummary(BaseModel):
     measurements: list[MeasurementItem]
     has_valid_measurements: bool = False
     quality_notes: list[str] = Field(default_factory=list)
+    signal_analytics: SignalAnalyticsSummary | None = None
 
 
 class MeasurementValidationResult(BaseModel):

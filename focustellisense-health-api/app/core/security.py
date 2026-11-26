@@ -48,6 +48,8 @@ _DISALLOWED_OUTPUT_PATTERNS = [
     re.compile(r"\bdiagnosis:\b", re.IGNORECASE),
     re.compile(r"\bprescribe\b|\btake \d+\s?mg\b", re.IGNORECASE),
     re.compile(r"\byou are medically safe\b|\bno medical emergency exists\b", re.IGNORECASE),
+    re.compile(r"\bhrv\s+(?:alone\s+)?(?:proves|confirms|diagnoses)\s+(?:stress|illness|disease)\b", re.IGNORECASE),
+    re.compile(r"\breplaces?\s+(?:clinical|medical)\s+(?:equipment|monitoring|ecg|devices?)\b", re.IGNORECASE),
 ]
 
 _URGENT_SYMPTOM_PATTERNS: list[tuple[str, re.Pattern[str]]] = [

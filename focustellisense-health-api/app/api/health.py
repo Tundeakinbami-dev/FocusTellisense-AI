@@ -25,6 +25,7 @@ router = APIRouter(prefix="/api/v1/health", tags=["health"])
 
 
 def _compute_history_context(repo: RepositoryProtocol, user_id: str) -> str | None:
+    """Computes concise historical baseline summary strictly when history consent is enabled."""
     settings = repo.get_settings(user_id)
     if not settings.history_enabled:
         return None
@@ -39,18 +40,45 @@ def _compute_history_context(repo: RepositoryProtocol, user_id: str) -> str | No
         for m in s.summary.measurements
         if m.measurement_type == "heart_rate" and m.validity == "valid" and m.value is not None
     ]
-    if not hr_vals:
+    br_vals = [
+        m.value
+        for s in valid_sessions
+        for m in s.summary.measurements
+        if m.measurement_type == "breathing_rate" and m.validity == "valid" and m.value is not None
+    ]
+    hrv_vals = [
+        m.value
+        for s in valid_sessions
+        for m in s.summary.measurements
+        if m.measurement_type == "hrv_rmssd" and m.validity == "valid" and m.value is not None
+    ]
+    if not hr_vals and not br_vals and not hrv_vals:
         return f"You have {len(valid_sessions)} saved live session(s) in history."
-    avg_hr = round(sum(hr_vals) / len(hr_vals), 1)
-    return (
-        f"Across your {len(valid_sessions)} saved live monitoring session(s), "
-        f"your historical average pulse rate is {avg_hr} bpm."
-    )
+
+    parts: list[str] = []
+    if hr_vals:
+        avg_hr = round(sum(hr_vals) / len(hr_vals), 1)
+        parts.append(
+            f"Across your {len(valid_sessions)} saved live monitoring session(s), "
+            f"your historical average pulse rate is {avg_hr} bpm."
+        )
+    else:
+        parts.append(f"Across your {len(valid_sessions)} saved live monitoring session(s):")
+
+    if br_vals:
+        avg_br = round(sum(br_vals) / len(br_vals), 1)
+        parts.append(f"Average respiratory rate across saved sessions is {avg_br} br/min.")
+    if hrv_vals:
+        avg_hrv = round(sum(hrv_vals) / len(hrv_vals), 1)
+        parts.append(f"Average HRV (RMSSD) across saved sessions is {avg_hrv} ms.")
+
+    return " ".join(parts)
 
 
 @router.post("/explain", response_model=ExplainSessionResponse)
 async def explain_session(
     payload: ExplainSessionRequest,
+    request: Request,
     _user_id: str = Depends(require_user_context),
 ) -> ExplainSessionResponse:
     if not payload.ai_sharing_consented:
@@ -59,8 +87,11 @@ async def explain_session(
             detail="Explicit AI data-sharing consent is required before sending session measurements.",
         )
 
+    repo: RepositoryProtocol = request.app.state.repository
+    history_context = _compute_history_context(repo, _user_id)
+
     try:
-        return await generate_session_explanation(payload)
+        return await generate_session_explanation(payload, history_context=history_context)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 

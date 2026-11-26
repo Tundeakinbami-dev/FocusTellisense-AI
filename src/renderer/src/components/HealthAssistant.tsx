@@ -24,12 +24,12 @@ interface HealthAssistantProps {
 
 /** Suggested questions shown below the input as lightweight shortcuts. */
 const SUGGESTED_QUESTIONS = [
-  'Is my reading okay, or should I go for a check-up?',
-  'What are the implications of these readings?',
-  'What steps should I take next?',
-  'Explain my latest monitoring session.',
-  'What is HRV and why does it matter?',
-  'How do my readings compare to healthy ranges?'
+  'Explain my latest session across cardiovascular, respiratory, HRV, and signal quality.',
+  'What is HRV (RMSSD) and why might it be unavailable or changing?',
+  'How do my heart rate, breathing rate, and HRV relate?',
+  'What does my pulse signal quality and trend analysis mean?',
+  'What can FocusTellisense AI NOT measure with a smartphone camera?',
+  'Is my reading okay, or should I go for a check-up?'
 ]
 
 const LANGUAGES: { value: PreferredLanguage; label: string }[] = [

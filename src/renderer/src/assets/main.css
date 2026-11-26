@@ -1436,15 +1436,202 @@ select:focus-visible {
 .signal-readings-grid {
   grid-column: 1 / -1;
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
 }
 
 .signal-simulated-banner,
-.signal-readings-grid .signal-error {
+.signal-readings-grid .signal-error,
+.signal-unsupported-notice {
   grid-column: 1 / -1;
   width: 100%;
   margin: 0 0 6px 0 !important;
+}
+
+.signal-category-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-bottom: 4px;
+}
+
+.signal-category-eyebrow {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--sky-primary);
+}
+
+.signal-reading.is-active .signal-category-eyebrow {
+  color: #7dd3fc;
+}
+
+.signal-source-badge {
+  font-size: 10.5px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(30, 116, 179, 0.22);
+  background: rgba(30, 116, 179, 0.08);
+  color: var(--sky-deep);
+}
+
+.signal-source-badge.is-simulated {
+  border-color: rgba(217, 119, 6, 0.35);
+  background: rgba(245, 158, 11, 0.14);
+  color: #b45309;
+}
+
+.signal-reading.is-active .signal-source-badge {
+  border-color: rgba(159, 231, 220, 0.35);
+  background: rgba(78, 232, 197, 0.14);
+  color: #a7f3d0;
+}
+
+.signal-reading.is-active .signal-source-badge.is-simulated {
+  border-color: rgba(251, 191, 36, 0.45);
+  background: rgba(245, 158, 11, 0.22);
+  color: #fde68a;
+}
+
+.signal-reading-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-right: 38px;
+}
+
+.signal-telemetry-meta {
+  order: 4;
+  margin-top: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--ink-muted);
+}
+
+.signal-reading.is-active .signal-telemetry-meta {
+  color: #cbd5e1;
+}
+
+.signal-hrv-explainer-wrap {
+  order: 5;
+  margin-top: 8px;
+}
+
+.signal-hrv-toggle {
+  background: transparent;
+  border: none;
+  padding: 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--sky-primary);
+  cursor: pointer;
+  text-decoration: underline;
+}
+
+.signal-reading.is-active .signal-hrv-toggle {
+  color: #7dd3fc;
+}
+
+.signal-hrv-explainer {
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  line-height: 1.45;
+  background: rgba(15, 23, 42, 0.04);
+  color: var(--ink-soft);
+}
+
+.signal-reading.is-active .signal-hrv-explainer {
+  background: rgba(255, 255, 255, 0.08);
+  color: #e2e8f0;
+}
+
+.signal-analytics-card {
+  gap: 8px;
+}
+
+.signal-analytics-metrics {
+  order: 3;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+  margin-top: 4px;
+}
+
+.signal-analytics-tile {
+  padding: 8px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.signal-reading.is-active .signal-analytics-tile {
+  border-color: rgba(159, 231, 220, 0.22);
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.signal-analytics-tile span {
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--ink-muted);
+}
+
+.signal-reading.is-active .signal-analytics-tile span {
+  color: #9fe7dc;
+}
+
+.signal-analytics-tile strong {
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.signal-reading.is-active .signal-analytics-tile strong {
+  color: #ffffff;
+}
+
+.signal-analytics-notes {
+  order: 5;
+  margin: 6px 0 0 0;
+  padding-left: 16px;
+  font-size: 11.5px;
+  line-height: 1.45;
+  color: var(--ink-soft);
+}
+
+.signal-reading.is-active .signal-analytics-notes {
+  color: #cbd5e1;
+}
+
+.session-analytics-summary {
+  margin: 10px 0 6px 0;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(30, 116, 179, 0.18);
+  background: rgba(235, 246, 255, 0.55);
+}
+
+.session-analytics-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  margin-top: 6px;
+  font-size: 12.5px;
+  color: var(--ink-soft);
 }
 
 /* Default / Waiting Telemetry Card State */

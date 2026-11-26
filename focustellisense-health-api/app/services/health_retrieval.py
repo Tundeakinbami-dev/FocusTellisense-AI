@@ -35,10 +35,32 @@ _HEALTH_KNOWLEDGE_BASE: list[dict[str, object]] = [
         "summary": (
             "Heart Rate Variability (HRV) — here measured as RMSSD in milliseconds — captures beat-to-beat "
             "timing variation between consecutive heartbeats, unlike average heart rate (beats per minute). "
-            "Higher short-term variability is often associated with calm parasympathetic recovery, whereas "
-            "acute stress, poor sleep, illness, or movement artifacts can alter readings significantly."
+            "Higher short-term variability can reflect calmer autonomic recovery at rest, whereas sleep, "
+            "posture, breathing depth, movement, or everyday stressors shift it dynamically. HRV alone never proves stress or illness."
         ),
         "source_note": "Cardiovascular Autonomic Physiology Reference · Non-diagnostic",
+    },
+    {
+        "topic_id": "pulse_signal_quality_trends",
+        "title": "Pulse Signal Quality & Physiological Trend Analysis",
+        "keywords": {"signal", "pulse", "waveform", "stability", "consistency", "trend", "trends", "category", "analysis", "analytics"},
+        "summary": (
+            "Pulse Signal & Trend Analysis evaluates optical signal confidence, trace stability, intra-session "
+            "measurement consistency, and session-to-session heart-rate or HRV direction from the existing "
+            "camera pulse wave. These are derived technical quality and pattern indicators, not standalone medical measurements."
+        ),
+        "source_note": "FocusTellisense Signal Quality Methodology · Non-diagnostic",
+    },
+    {
+        "topic_id": "camera_unsupported_metrics",
+        "title": "What Smartphone Camera Sensing Cannot Measure",
+        "keywords": {"eda", "electrodermal", "sweat", "conductance", "pressure", "bp", "temperature", "fever", "glucose", "sugar", "spo2", "oxygen", "saturation", "cannot", "measure", "unsupported"},
+        "summary": (
+            "An ordinary smartphone or webcam camera cannot measure electrodermal activity (EDA, which requires "
+            "electrical skin conductance sensors), blood pressure, body temperature, blood glucose, or SpO2 "
+            "(unless specialized validated hardware/SDK support exists). FocusTellisense treats unsupported or missing metrics as unavailable, never zero."
+        ),
+        "source_note": "FocusTellisense Camera-Only Scope & Sensor Boundaries",
     },
     {
         "topic_id": "optical_rppg_limitations",

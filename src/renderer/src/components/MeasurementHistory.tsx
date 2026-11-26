@@ -140,8 +140,19 @@ function MeasurementHistory({
                   Duration: {rec.duration_seconds}s ·{' '}
                   {rec.summary.measurements
                     .filter((m) => m.value != null)
-                    .map((m) => `${m.measurement_type.replace('_', ' ')}: ${m.value} ${m.unit}`)
+                    .map((m) => {
+                      const label =
+                        m.measurement_type === 'hrv_rmssd'
+                          ? 'HRV (RMSSD)'
+                          : m.measurement_type.replace('_', ' ')
+                      const quality =
+                        m.signal_quality != null ? ` (${Math.round(m.signal_quality)}%)` : ''
+                      return `${label}: ${m.value} ${m.unit}${quality}`
+                    })
                     .join(' · ') || 'No valid readings'}
+                  {rec.summary.signal_analytics?.pulse_signal_quality != null
+                    ? ` · Signal quality: ${rec.summary.signal_analytics.pulse_signal_quality}%`
+                    : ''}
                 </small>
               </div>
               <button

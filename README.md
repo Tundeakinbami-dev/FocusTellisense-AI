@@ -2,145 +2,98 @@
 
 **Stay aware. Stay in control.**
 
-FocusTellisense AI is a human-centred desktop application exploring how physiological signals and intentional workflows can support everyday awareness, wellbeing, and safety.
+FocusTellisense AI is a camera-only desktop physiological monitoring and AI-assisted wellbeing platform. Every physiological measurement and derived analytical indicator is obtained strictly from the smartphone/webcam SmartSpectra optical pipeline alone—with **zero** external sensors, wearables, ECG leads, finger clips, or skin-contact electrodes.
 
-## Core Features
+## Four Camera-Based Monitoring Categories
 
-### 1. FocusSense
+### Category 1: Cardiovascular Monitoring (Direct Camera rPPG)
 
-A dedicated workspace for focus sessions, intentional breaks, and everyday productivity, displaying live physiological sensing feedback during active monitoring sessions.
+- **Metric**: Heart rate / pulse rate in `bpm` (`Metrics.cardio.pulseRate`).
+- **Displays**: Live current reading, `HH:MM:SS` capture timestamp, intra-session real-time trend graph, signal confidence percentage, and SmartSpectra stability indicator.
+- **Acquisition**: Obtained directly from SmartSpectra optical rPPG (`cardioMetrics`: `PULSE_RATE`, `ARTERIAL_PRESSURE_TRACE`, `HRV`).
 
-### 2. Sentinel Safety
+### Category 2: Respiratory Monitoring (Direct Camera Signal)
 
-A space for personal check-ins and user-initiated requests for assistance with local status recording.
+- **Metric**: Breathing rate in `br/min` (`Metrics.breathing.rate`).
+- **Displays**: Live current reading, `HH:MM:SS` capture timestamp, intra-session real-time trend graph, signal confidence percentage, and stability indicator.
+- **Acquisition**: Obtained directly from SmartSpectra chest/facial respiratory motion analysis (`breathingMetrics`).
 
-### 3. Presage SmartSpectra Signal Monitoring
+### Category 3: Heart Rate Variability · HRV Monitoring (Camera-Derived RMSSD)
 
-An integration with the Presage SmartSpectra SDK designed to process three physiological signals using standard webcam video:
+- **Metric**: Root Mean Square of Successive Differences (`RMSSD`) in milliseconds (`ms`).
+- **How HRV Is Obtained & Validated**:
+  1. **SmartSpectra Native HRV (`smartspectra_native`)**: Used with highest priority whenever `@smartspectra/node-sdk`'s native `HrvStatsCalculator` emits a `valid` sample (`confidence >= 50%` over its `60.0s` peak window; MonitoringContext waits up to `75s` max wall-clock time alongside `400ms` end-of-session `accumulatedMetrics` flush so native HRV can finalize alongside camera warmup).
+  2. **Camera Pulse-Wave IBI Fallback (`pulse_wave_ibi`)**: When SmartSpectra's `arterialPressureTrace` pulse wave is flowing at `>= 19.5 Hz` (`confidence >= 40%`), FocusTellisense extracts beat-to-beat systolic peak timings via moving-average detrending, 3-tap smoothing, and 3-point parabolic sub-millisecond peak interpolation in `pulseAnalysis.ts`.
+  3. **Strict Artifact & Quality Rejection**: Intervals outside `[300 ms, 1500 ms]` (`40–200 bpm`), jumps exceeding `25%` of median NN interval, gaps `> 120 ms`, low-cadence (`< 19.5 Hz`) or flat waveforms, and traces deviating by `> 10 bpm` from SmartSpectra's own `pulseRate` are rejected. At least `15s` / `10` clean interval pairs are required for a preliminary `calibrating` reading, and `>= 25s` / `18` pairs / `>= 65%` interval retention / `>= 50%` confidence are required for `valid`.
+  4. **Never Computed From Average BPM**: HRV is never approximated from average heart rate, and remains explicitly **Unavailable** (never `0` or fabricated) when clean beat-to-beat intervals are insufficient.
 
-- **Breathing rate** (`br/min`)
-- **Pulse rate** (`bpm`)
-- **Heart rate variability** (HRV / RMSSD in `ms`)
+### Category 4: Pulse Signal & Physiological Trend Analysis (Derived Analytics)
 
-The Signal Monitor includes:
+Instead of electrodermal activity (EDA), Category 4 analyzes the quality and temporal patterns of the existing camera pulse signal. These are **technical signal analytics and trend indicators—not standalone clinical measurements or diagnoses**:
 
-- Persistent background monitoring across all workspace views.
-- Real-time camera preview with camera hardware selection.
-- Signal readings with stability pills and confidence indicators.
-- Development simulation mode for offline and local testing.
-- Dynamic real-time trend charts tracking physiological signals.
+- **Pulse Signal Quality (`%`)**: Mean optical confidence across captured `arterialPressureTrace` samples (or active metric confidences).
+- **Signal Stability (`%`)**: Continuity and stable-sample ratio accounting for optical trace interruptions/gaps.
+- **Measurement Consistency (`%`)**: Intra-session dispersion score (coefficient-of-variation normalized) across recent heart-rate samples.
+- **Heart Rate & HRV Trends**: Intra-session direction (`rising`, `steady`, `easing`, `insufficient`, or `unavailable`) plus optional cross-session baseline comparison **only when opt-in Measurement History consent is enabled**.
 
-**Important:** Simulated readings are generated test data. They are not real physiological measurements and must not be used for health decisions or emergency detection.
+## Camera-Unsupported & Excluded Measurements
 
-Live measurement requires a valid SmartSpectra configuration and available measurement credits on the Presage platform.
+FocusTellisense AI enforces strict scientific accuracy over metric count:
 
-### 4. Privacy Centre & Opt-In Measurement History
+- **No EDA (Electrodermal Activity)**: A standard optical camera cannot measure electrical skin conductance; EDA is explicitly excluded.
+- **No Blood Pressure, Body Temperature, Blood Glucose, or SpO2**: Smartphone/webcam video alone does not provide validated support for these modalities here. They are neither requested nor estimated/fabricated by UI code or AI prompts.
+- **Unavailable ≠ Zero**: Any missing or unverified camera metric is tracked and passed to AI context explicitly as `unavailable`, never as `0`.
 
-Transparent insight into device permissions, local signal processing, and separate user consent toggles:
-- External Health AI data-sharing consent (off by default).
-- Automatic post-session explanations (off by default).
-- Persistent measurement history & trends (opt-in, off by default) with one-click session deletion.
+## Gemini Health Assistant & Safety Guardrails
 
-### 5. Health AI Assistant & Session Review
+Supported by the FastAPI backend (`focustellisense-health-api/`), Health AI integrates Gemini (with curated RAG fallback covering AHA, WHO, NHS, and SmartSpectra documentation):
 
-Supported by the separate Python FastAPI backend (`focustellisense-health-api/`):
-- Explains valid live SmartSpectra measurements in clear, non-diagnostic language (including English, Nigerian Pidgin, Yorùbá, Hausa, Igbo, and French).
-- Multi-turn conversational Health AI with WHO, NHS, and AHA RAG references and urgent symptom safety triage.
-- API keys (`OPENAI_API_KEY`) stay strictly on the backend and are never exposed to Electron renderer/preload code.
+- **Structured 4-Category Context**: Receives consented valid/calibrating readings, capture timestamps, derivation method (`smartspectra_native` vs `pulse_wave_ibi`), Category 4 `signal_analytics`, explicit unavailable flags, and consented multi-session historical averages.
+- **What Health AI Can Explain**: Individual readings, HRV/RMSSD physiology, interactions across heart rate, breathing rate, and HRV, signal-quality limits, historical baseline shifts (when history consent is on), and why unsupported camera metrics are unavailable.
+- **Safety Boundaries**: Health AI must never diagnose conditions, prescribe treatments, claim HRV independently proves stress or illness, interpret low-confidence (`calibrating` / `insufficient`) readings as reliable, treat general resting reference ranges (`60–100 bpm`, `12–20 br/min`) as definitive personal health thresholds, or claim camera sensing replaces clinical equipment. Mentions of urgent symptoms (chest pain, difficulty breathing, fainting, neurological red flags) trigger immediate emergency care guidance.
 
-### 6. Daily Wellbeing Reminders (13:00 Default)
+## Core Desktop Features
 
-Local Electron main-process scheduler defaulting to **1:00 PM (13:00)** local time, supporting custom times, enable/disable, 15-minute snooze, wake/resume recalculation, and zero automatic camera activation.
+- **FocusSense**: Focus session timer with live pulse, breathing, and HRV status awareness.
+- **Sentinel Safety**: Personal check-ins and manual emergency action workflow (separate from physiological sensing).
+- **Privacy Centre & Opt-In History**: Separate default-`false` toggles for persistent measurement history, external Health AI data sharing, and automatic post-session explanations; development simulation data is strictly tagged `development_simulation` and excluded from live history and AI session explanations.
+- **Daily Wellbeing Reminders**: Electron main-process local scheduler (default `13:00`) that never auto-activates the camera.
 
 ## Technology Stack
 
-- Electron 44 (runtime; TypeScript + Vite 8)
-- React 19
-- TypeScript 5.9
-- Vite 8
-- Presage SmartSpectra Node SDK v3.5
+- Electron 44 (TypeScript + Vite 8)
+- React 19 & TypeScript 5.9
+- Presage SmartSpectra Node SDK (`@smartspectra/node-sdk` `v3.5.0-rc.5`)
 - Python 3.12+ / FastAPI / Pydantic / SQLAlchemy (`focustellisense-health-api/`)
 
 ## Getting Started
 
 ### System Requirements
 
-- **Node.js**: `>= 20.12.0` (Node.js 22 LTS recommended)
+- **Node.js**: `>= 20.12.0` (Node 22/24 recommended for `--experimental-strip-types` test runner)
 - **npm**: `>= 10.0.0`
-- **Operating System**: Linux (x64/arm64), Windows 10/11 (x64), or macOS (Apple Silicon arm64)
+- **Python**: `3.12+` with `focustellisense-health-api/requirements.txt`
 
-### Installation
-
-Clone the repository and enter the project directory:
+### Running & Testing
 
 ```bash
-git clone https://github.com/Tundeakinbami-dev/FocusSentinel-AI.git
-cd FocusSentinel-AI
-```
-
-Install dependencies:
-
-```bash
+# Install desktop dependencies & run verification
 npm install
+npm run lint
+npm run typecheck
+npm test
+npm run build
+
+# Run Python Health AI backend tests
+cd focustellisense-health-api
+PYTHONPATH=. pytest -v
 ```
 
 ### Environment Configuration
 
-Copy the example environment template and configure your Presage SmartSpectra API key:
+Copy `.env.example` to `.env` in root (`SMARTSPECTRA_API_KEY=...`) and in `focustellisense-health-api/` (`GEMINI_API_KEY=...`). API keys stay isolated from renderer code.
 
-```bash
-cp .env.example .env
-```
+## Privacy & Medical-Safety Limitations
 
-Edit `.env`:
-
-```env
-SMARTSPECTRA_API_KEY=your_actual_api_key_here
-```
-
-### Running the Application
-
-1. Start the optional Python Health AI backend (Electron also attempts to auto-start it locally when `uvicorn` is installed):
-
-```bash
-cd focustellisense-health-api
-pip install -r requirements.txt
-cp .env.example .env
-uvicorn app.main:app --host 127.0.0.1 --port 8000
-```
-
-2. In the repository root, start the Electron desktop app with HMR:
-
-```bash
-npm run dev
-```
-
-### Production Build
-
-Run type checks and generate the production bundles:
-
-```bash
-npm run build
-```
-
-Package platform installers:
-
-```bash
-# Package for current platform
-npm run build:unpack
-
-# Linux packages (AppImage, snap, deb)
-npm run build:linux
-
-# macOS package (DMG for Apple Silicon)
-npm run build:mac
-
-# Windows package (NSIS installer)
-npm run build:win
-```
-
-## Privacy and Safety Disclaimers
-
-- Camera access is requested only upon explicit user action and ceases immediately when stopped.
-- Video frames are processed locally; vitals are retained strictly in temporary memory during an active session.
-- FocusTellisense AI is an experimental awareness platform, not a medical device. It does not provide clinical diagnoses or replace professional medical care.
+- Camera access starts only on explicit user action, prevents duplicate sensor sessions, and stops hardware media tracks plus SDK instances immediately when ended or unmounted.
+- FocusTellisense AI is an informational wellbeing and optical signal awareness platform, **not** a medical device or clinical diagnostic instrument.
